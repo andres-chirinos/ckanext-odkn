@@ -1,0 +1,85 @@
+{
+  "scheming_version": 2,
+  "dataset_type": "dataset",
+  "about": "Reference CKAN dataset schema composing ckanext-odkn presets with DCAT-AP / standard fields",
+  "about_url": "https://github.com/andres-chirinos/odkn",
+  "dataset_fields": [
+    {
+      "field_name": "title",
+      "label": "Title",
+      "preset": "title",
+      "form_placeholder": "Dataset title"
+    },
+    {
+      "field_name": "name",
+      "label": "URL",
+      "preset": "dataset_slug",
+      "form_placeholder": "my-dataset"
+    },
+    {
+      "field_name": "notes",
+      "label": "Description",
+      "form_snippet": "markdown.html",
+      "form_placeholder": "Dataset summary and context"
+    },
+    {
+      "field_name": "tag_string",
+      "label": "Tags",
+      "preset": "tag_string_autocomplete",
+      "form_placeholder": "transport, economy"
+    },
+    {
+      "field_name": "license_id",
+      "label": "License",
+      "form_snippet": "license.html"
+    },
+    {
+      "field_name": "owner_org",
+      "label": "Organization",
+      "preset": "dataset_organization"
+    },
+    {
+      "field_name": "odkn_tlp",
+      "label": "ODKN Traffic Light Protocol (TLP)",
+      "preset": "odkn_tlp_select",
+      "help_text": "Must match CKAN visibility: CLEAR/GREEN for Public, AMBER/AMBER+STRICT for Private."
+    },
+    {
+      "field_name": "odkn_profile",
+      "label": "ODKN Profile",
+      "preset": "odkn_system_readonly"
+    },
+    {
+      "field_name": "odkn_slice_sha256",
+      "label": "ODKN Signed Slice SHA-256",
+      "preset": "odkn_system_readonly"
+    },
+    {
+      "field_name": "odkn_has_odcs",
+      "label": "Has ODCS Contract",
+      "preset": "odkn_system_readonly"
+    }
+  ],
+  "resource_fields": [
+    {
+      "field_name": "url",
+      "label": "Data File or Link",
+      "preset": "resource_url_upload"
+    },
+    {
+      "field_name": "name",
+      "label": "Name",
+      "form_placeholder": "trips.csv or odcs.yaml"
+    },
+    {
+      "field_name": "description",
+      "label": "Description",
+      "form_snippet": "markdown.html"
+    },
+    {
+      "field_name": "format",
+      "label": "Format",
+      "preset": "resource_format_autocomplete"
+    }
+  ]
+}

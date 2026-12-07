@@ -1,0 +1,28 @@
+{
+  "scheming_presets_version": 1,
+  "about": "Additive ckanext-odkn presets for scalar TLP and slice pointers",
+  "about_url": "https://github.com/andres-chirinos/odkn",
+  "presets": [
+    {
+      "preset_name": "odkn_tlp_select",
+      "values": {
+        "form_snippet": "select.html",
+        "display_snippet": "select.html",
+        "validators": "odkn_tlp_validator",
+        "choices": [
+          { "value": "TLP:CLEAR", "label": "TLP:CLEAR (L1 Public)" },
+          { "value": "TLP:GREEN", "label": "TLP:GREEN (L1 Community)" },
+          { "value": "TLP:AMBER", "label": "TLP:AMBER (L2 Organization Private)" },
+          { "value": "TLP:AMBER+STRICT", "label": "TLP:AMBER+STRICT (L3 Restricted)" }
+        ]
+      }
+    },
+    {
+      "preset_name": "odkn_system_readonly",
+      "values": {
+        "form_snippet": null,
+        "validators": "odkn_preserve_system_field"
+      }
+    }
+  ]
+}
