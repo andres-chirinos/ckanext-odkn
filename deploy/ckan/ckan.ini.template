@@ -1,0 +1,93 @@
+[DEFAULT]
+debug = false
+
+[server:main]
+use = egg:Paste#http
+host = 0.0.0.0
+port = 5000
+
+[app:main]
+use = egg:ckan
+full_stack = true
+cache_dir = /tmp/%(ckan.site_id)s/
+
+beaker.session.key = ckan
+beaker.session.secret = ${BEAKER_SESSION_SECRET}
+SECRET_KEY = ${BEAKER_SESSION_SECRET}
+app_instance_uuid = ${APP_INSTANCE_UUID}
+
+sqlalchemy.url = ${CKAN_SQLALCHEMY_URL}
+ckan.datastore.write_url = ${CKAN_DATASTORE_WRITE_URL}
+ckan.datastore.read_url = ${CKAN_DATASTORE_READ_URL}
+
+ckan.site_url = ${CKAN_SITE_URL}
+ckan.site_id = default
+ckan.site_title = ${CKAN_SITE_TITLE}
+ckan.site_description = Portal CKAN 2.11 con soporte Open Data Knowledge Network (ODKN v0.3)
+ckan.storage_path = ${CKAN_STORAGE_PATH}
+solr_url = ${CKAN_SOLR_URL}
+ckan.search.solr_commit = false
+ckan.redis.url = ${CKAN_REDIS_URL}
+ckan.cors.origin_allow_all = true
+
+# Canonical plugin load order: dcat before scheming_datasets; odkn after core providers
+ckan.plugins = envvars image_view text_view datastore xloader dcat dcat_json_interface scheming_datasets odkn
+
+# Scheming & DCAT presets
+scheming.dataset_schemas = ckanext.odkn:schemas/odkn_dataset_example.json
+scheming.presets = ckanext.scheming:presets.json ckanext.odkn:schemas/presets.json
+ckanext.dcat.enable_content_negotiation = false
+
+# XLoader settings (CKAN 2.11)
+ckanext.xloader.api_token = ${XLOADER_API_TOKEN}
+ckanext.xloader.jobs_db.uri = ${CKAN_SQLALCHEMY_URL}
+ckanext.xloader.site_url = ${CKAN_INTERNAL_URL}
+ckanext.xloader.queue_names = xloader
+
+# ODKN v0.3 settings
+ckanext.odkn.base_uri = ${ODKN_BASE_URI}
+ckanext.odkn.portal_prefix = portal
+ckanext.odkn.storage_dir = ${CKAN_STORAGE_PATH}/odkn
+ckanext.odkn.static_clear_dir = ${ODKN_STATIC_CLEAR_DIR}
+ckanext.odkn.static_base_url = ${CKAN_SITE_URL}/odkn/static/current
+ckanext.odkn.signing_key_path = ${ODKN_SIGNING_KEY_PATH}
+ckanext.odkn.public_keys_json = ${ODKN_PUBLIC_KEYS_JSON}
+ckanext.odkn.max_contract_bytes = 4194304
+ckanext.odkn.snapshot_dcat_jsonld = true
+
+ckan.locale_default = es
+ckan.locales_offered = es en
+
+[loggers]
+keys = root, ckan, ckanext
+
+[handlers]
+keys = console
+
+[formatters]
+keys = generic
+
+[logger_root]
+level = WARNING
+handlers = console
+
+[logger_ckan]
+level = INFO
+handlers = console
+qualname = ckan
+propagate = 0
+
+[logger_ckanext]
+level = INFO
+handlers = console
+qualname = ckanext
+propagate = 0
+
+[handler_console]
+class = StreamHandler
+args = (sys.stderr,)
+level = NOTSET
+formatter = generic
+
+[formatter_generic]
+format = %(asctime)s %(levelname)-5.5s [%(name)s] %(message)s

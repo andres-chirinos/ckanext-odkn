@@ -1,0 +1,155 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ckan_default
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ckan_pass}
+      POSTGRES_DB: ckan_default
+      DATASTORE_RO_PASSWORD: ${DATASTORE_RO_PASSWORD:-datastore_ro_pass}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/init-datastore.sh:/docker-entrypoint-initdb.d/10-init-datastore.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ckan_default -d ckan_default"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  solr:
+    image: ckan/ckan-solr:2.11-solr9
+    volumes:
+      - solr_data:/var/solr
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8983/solr/ckan/admin/ping | grep -q OK"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ckan:
+    build:
+      context: ..
+      dockerfile: deploy/ckan/Dockerfile
+    environment:
+      ODKN_ROLE: web
+      CKAN_SITE_URL: ${CKAN_SITE_URL:-https://localhost:8080}
+      CKAN_INTERNAL_URL: http://ckan:5000
+      CKAN_SITE_TITLE: "Portal CKAN ODKN"
+      CKAN_STORAGE_PATH: /var/lib/ckan
+      CKAN_SQLALCHEMY_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/ckan_default
+      CKAN_DATASTORE_WRITE_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/datastore
+      CKAN_DATASTORE_READ_URL: postgresql://datastore_ro:${DATASTORE_RO_PASSWORD:-datastore_ro_pass}@postgres/datastore
+      CKAN_SOLR_URL: http://solr:8983/solr/ckan
+      CKAN_REDIS_URL: redis://redis:6379/0
+      ODKN_BASE_URI: ${ODKN_BASE_URI:-https://localhost:8080/odkn/}
+      ODKN_STATIC_CLEAR_DIR: /var/lib/ckan/odkn_static
+      ODKN_SIGNING_KEY_PATH: ""
+      ODKN_PUBLIC_KEYS_JSON: /etc/odkn-public/public_keys.json
+      XLOADER_API_TOKEN: ${XLOADER_API_TOKEN:-dev-xloader-token}
+      BEAKER_SESSION_SECRET: ${BEAKER_SESSION_SECRET:-change-me-session-secret}
+      APP_INSTANCE_UUID: ${APP_INSTANCE_UUID:-11111111-2222-3333-4444-555555555555}
+    volumes:
+      - ckan_storage:/var/lib/ckan
+      - odkn_public_keys:/etc/odkn-public:ro
+      - ./ckan/ckan.ini.template:/srv/app/ckan.ini.template:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      solr:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["uwsgi", "--http", "0.0.0.0:5000", "--wsgi-file", "/srv/app/wsgi.py", "--master", "--processes", "2"]
+
+  odkn-worker:
+    build:
+      context: ..
+      dockerfile: deploy/ckan/Dockerfile
+    environment:
+      ODKN_ROLE: worker
+      CKAN_SITE_URL: ${CKAN_SITE_URL:-https://localhost:8080}
+      CKAN_INTERNAL_URL: http://ckan:5000
+      CKAN_SITE_TITLE: "Portal CKAN ODKN"
+      CKAN_STORAGE_PATH: /var/lib/ckan
+      CKAN_SQLALCHEMY_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/ckan_default
+      CKAN_DATASTORE_WRITE_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/datastore
+      CKAN_DATASTORE_READ_URL: postgresql://datastore_ro:${DATASTORE_RO_PASSWORD:-datastore_ro_pass}@postgres/datastore
+      CKAN_SOLR_URL: http://solr:8983/solr/ckan
+      CKAN_REDIS_URL: redis://redis:6379/0
+      ODKN_BASE_URI: ${ODKN_BASE_URI:-https://localhost:8080/odkn/}
+      ODKN_STATIC_CLEAR_DIR: /var/lib/ckan/odkn_static
+      ODKN_SIGNING_KEY_PATH: /run/odkn-secrets/ed25519-priv.pem
+      ODKN_PUBLIC_KEYS_JSON: /etc/odkn-public/public_keys.json
+      XLOADER_API_TOKEN: ${XLOADER_API_TOKEN:-dev-xloader-token}
+      BEAKER_SESSION_SECRET: ${BEAKER_SESSION_SECRET:-change-me-session-secret}
+      APP_INSTANCE_UUID: ${APP_INSTANCE_UUID:-11111111-2222-3333-4444-555555555555}
+    volumes:
+      - ckan_storage:/var/lib/ckan
+      - odkn_private_keys:/run/odkn-secrets
+      - odkn_public_keys:/etc/odkn-public
+      - ./ckan/ckan.ini.template:/srv/app/ckan.ini.template:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      solr:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  xloader-worker:
+    build:
+      context: ..
+      dockerfile: deploy/ckan/Dockerfile
+    environment:
+      ODKN_ROLE: xloader
+      CKAN_SITE_URL: ${CKAN_SITE_URL:-https://localhost:8080}
+      CKAN_INTERNAL_URL: http://ckan:5000
+      CKAN_SITE_TITLE: "Portal CKAN ODKN"
+      CKAN_STORAGE_PATH: /var/lib/ckan
+      CKAN_SQLALCHEMY_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/ckan_default
+      CKAN_DATASTORE_WRITE_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/datastore
+      CKAN_DATASTORE_READ_URL: postgresql://datastore_ro:${DATASTORE_RO_PASSWORD:-datastore_ro_pass}@postgres/datastore
+      CKAN_SOLR_URL: http://solr:8983/solr/ckan
+      CKAN_REDIS_URL: redis://redis:6379/0
+      ODKN_BASE_URI: ${ODKN_BASE_URI:-https://localhost:8080/odkn/}
+      ODKN_STATIC_CLEAR_DIR: /var/lib/ckan/odkn_static
+      ODKN_SIGNING_KEY_PATH: ""
+      ODKN_PUBLIC_KEYS_JSON: /etc/odkn-public/public_keys.json
+      XLOADER_API_TOKEN: ${XLOADER_API_TOKEN:-dev-xloader-token}
+      BEAKER_SESSION_SECRET: ${BEAKER_SESSION_SECRET:-change-me-session-secret}
+      APP_INSTANCE_UUID: ${APP_INSTANCE_UUID:-11111111-2222-3333-4444-555555555555}
+    volumes:
+      - ckan_storage:/var/lib/ckan
+      - odkn_public_keys:/etc/odkn-public:ro
+      - ./ckan/ckan.ini.template:/srv/app/ckan.ini.template:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      solr:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ckan_storage:/var/lib/ckan:ro
+    depends_on:
+      - ckan
+
+volumes:
+  pg_data:
+  solr_data:
+  ckan_storage:
+  odkn_private_keys:
+  odkn_public_keys:

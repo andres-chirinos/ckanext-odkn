@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-typecheck-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip check
+
+      - name: Verify PEP 420 implicit namespace invariant
+        run: test ! -e ckanext/__init__.py
+
+      - name: Run Ruff linter
+        run: ruff check ckanext tests
+
+      - name: Run Mypy strict typecheck
+        run: mypy ckanext/odkn
+
+      - name: Run unit test suite with >=85% branch coverage gate
+        run: |
+          pytest tests/unit \
+            --cov=ckanext.odkn.domain \
+            --cov=ckanext.odkn.storage \
+            --cov=ckanext.odkn.mirror \
+            --cov-branch \
+            --cov-fail-under=85 \
+            -v
