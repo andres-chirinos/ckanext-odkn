@@ -22,12 +22,19 @@ pub_json.write_text(json.dumps({'keys': [{'kid': kid, 'public_key_pem': pub_pem.
 "
   fi
   ckan -c "$INI_PATH" odkn doctor --role worker
+  ckan -c "$INI_PATH" odkn reconcile-static || true
   exec ckan -c "$INI_PATH" odkn worker
 elif [ "$ROLE" = "xloader" ]; then
   exec ckan -c "$INI_PATH" jobs worker xloader
 else
-  ckan -c "$INI_PATH" db upgrade
+  ckan -c "$INI_PATH" db init
   ckan -c "$INI_PATH" datastore set-permissions | psql "$CKAN_DATASTORE_WRITE_URL"
+  if [ -n "${ODKN_PUBLIC_KEYS_JSON:-}" ]; then
+    for _ in $(seq 1 30); do
+      [ -s "$ODKN_PUBLIC_KEYS_JSON" ] && break
+      sleep 1
+    done
+  fi
   ckan -c "$INI_PATH" odkn doctor --role web
   exec "$@"
 fi
