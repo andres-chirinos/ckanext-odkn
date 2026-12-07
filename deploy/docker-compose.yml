@@ -67,7 +67,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: ["uwsgi", "--http", "0.0.0.0:5000", "--wsgi-file", "/srv/app/wsgi.py", "--master", "--processes", "2"]
+    command: ["gunicorn", "--workers", "2", "--bind", "0.0.0.0:5000", "--timeout", "120", "--chdir", "/srv/app", "wsgi:application"]
 
   odkn-worker:
     image: ckanext-odkn:2.11

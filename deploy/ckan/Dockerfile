@@ -1,14 +1,33 @@
-FROM ckan/ckan-base:2.11
+FROM python:3.11-slim-bookworm
 
-USER root
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    CKAN_INI=/srv/app/ckan.ini
 
-RUN if command -v apk >/dev/null 2>&1; then \
-      apk add --no-cache gettext postgresql-client; \
-    elif command -v apt-get >/dev/null 2>&1; then \
-      apt-get update && apt-get install -y --no-install-recommends gettext-base postgresql-client && rm -rf /var/lib/apt/lists/*; \
-    fi
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git \
+      curl \
+      ca-certificates \
+      gettext-base \
+      libmagic1 \
+      libpq5 \
+      libxml2 \
+      libxslt1.1 \
+      postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
 
-# Pin already-installed base packages (without extras or VCS refs) so extensions cannot drift SQLAlchemy/Flask
+RUN useradd -m -d /srv/app -s /bin/bash ckan && \
+    mkdir -p /srv/app/src /var/lib/ckan/odkn /var/lib/ckan/odkn_static /run/odkn-secrets /etc/odkn-public
+
+# Install CKAN 2.11 on Python 3.11 (using psycopg2-binary wheels) + Gunicorn WSGI server
+RUN git clone --depth 1 --branch ckan-2.11.0 https://github.com/ckan/ckan.git /srv/app/src/ckan && \
+    sed 's/^psycopg2==/psycopg2-binary==/' /srv/app/src/ckan/requirements.txt > /tmp/ckan-reqs.txt && \
+    pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    pip install --no-cache-dir -r /tmp/ckan-reqs.txt gunicorn && \
+    pip install --no-cache-dir --no-deps -e /srv/app/src/ckan && \
+    rm -f /tmp/ckan-reqs.txt
+
+# Pin base CKAN packages (without extras or VCS refs) so extensions cannot drift SQLAlchemy/Flask
 RUN pip freeze | grep -E '^[A-Za-z0-9._-]+==' > /tmp/ckan-constraints.txt && \
     pip install --no-cache-dir -c /tmp/ckan-constraints.txt \
       "odkn>=0.5.0,<0.6.0" \
@@ -22,12 +41,20 @@ RUN pip freeze | grep -E '^[A-Za-z0-9._-]+==' > /tmp/ckan-constraints.txt && \
 COPY pyproject.toml README.md /srv/app/src/ckanext-odkn/
 COPY ckanext /srv/app/src/ckanext-odkn/ckanext/
 
-RUN pip install --no-cache-dir -e /srv/app/src/ckanext-odkn && pip check
+RUN pip install --no-cache-dir --no-build-isolation -e /srv/app/src/ckanext-odkn && pip check
+
+RUN printf '%s\n' \
+    'import os' \
+    'from ckan.cli import load_config' \
+    'from ckan.config.middleware import make_app' \
+    '' \
+    'application = make_app(load_config(os.environ.get("CKAN_INI", "/srv/app/ckan.ini")))' \
+    > /srv/app/wsgi.py
 
 COPY deploy/ckan/docker-entrypoint.sh /srv/app/odkn-entrypoint.sh
 RUN chmod +x /srv/app/odkn-entrypoint.sh && \
-    mkdir -p /var/lib/ckan/odkn /var/lib/ckan/odkn_static /run/odkn-secrets /etc/odkn-public && \
-    chown -R ckan:ckan /srv/app/src/ckanext-odkn /var/lib/ckan /run/odkn-secrets /etc/odkn-public
+    chown -R ckan:ckan /srv/app /var/lib/ckan /run/odkn-secrets /etc/odkn-public
 
 USER ckan
+WORKDIR /srv/app
 ENTRYPOINT ["/srv/app/odkn-entrypoint.sh"]

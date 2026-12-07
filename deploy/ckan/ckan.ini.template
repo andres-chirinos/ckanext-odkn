@@ -31,7 +31,7 @@ ckan.redis.url = ${CKAN_REDIS_URL}
 ckan.cors.origin_allow_all = true
 
 # Canonical plugin load order: dcat before scheming_datasets; odkn after core providers
-ckan.plugins = envvars image_view text_view datastore xloader dcat dcat_json_interface scheming_datasets odkn
+ckan.plugins = image_view text_view datastore xloader dcat dcat_json_interface scheming_datasets odkn
 
 # Scheming & DCAT presets
 scheming.dataset_schemas = ckanext.odkn:schemas/odkn_dataset_example.json
