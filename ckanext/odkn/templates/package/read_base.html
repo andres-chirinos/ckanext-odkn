@@ -1,0 +1,6 @@
+{% ckan_extends %}
+
+{% block head_extras %}
+  {{ super() }}
+  {{ h.odkn_dataset_alternate_link(pkg) }}
+{% endblock %}
