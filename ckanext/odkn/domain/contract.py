@@ -307,6 +307,10 @@ def sanitize_cross_dataset_refs(
                 "ref": canonical_ref,
                 "relation": ref.predicate_or_relation or "prov:wasDerivedFrom",
             }
+            if ref.sha256:
+                sha_clean = ref.sha256.strip().lower()
+                if len(sha_clean) == 64:
+                    entry["sha256"] = sha_clean
             if ref.standard:
                 entry["standard"] = ref.standard
             if ref.engine:
@@ -588,6 +592,9 @@ def render_concept_markdown(
         size_val = dist.get("size")
         if isinstance(size_val, int) and size_val >= 0:
             d_item["byte_size"] = size_val
+        sha_val = str(dist.get("sha256") or dist.get("hash") or "").strip().lower()
+        if len(sha_val) == 64:
+            d_item["sha256"] = sha_val
         dist_entries.append(d_item)
 
     x_odkn: dict[str, Any] = {

@@ -43,7 +43,7 @@ def _check_plugin_order(plugins_list: list[str]) -> list[str]:
                 "Invalid ckan.plugins order: 'dcat' must appear before 'scheming_datasets'"
             )
     odkn_idx = plugins_list.index("odkn")
-    for core_dep in ("datastore", "xloader", "dcat", "scheming_datasets"):
+    for core_dep in ("datastore", "xloader", "datapusher", "dcat", "scheming_datasets"):
         if core_dep in plugins_list and plugins_list.index(core_dep) > odkn_idx:
             issues.append(
                 f"Invalid ckan.plugins order: '{core_dep}' should appear before 'odkn' so @chained_action hooks wrap cleanly"
@@ -74,13 +74,40 @@ def odkn_cli() -> None:
     """Open Data Knowledge Network (ODKN v0.3) administration commands."""
 
 
+def _mirrored_package_ids_subquery(model: Any) -> Any:
+    from ckanext.odkn.domain.provenance import ORIGIN_MODE_MIRRORED
+
+    return (
+        model.Session.query(model.PackageExtra.package_id)
+        .filter(model.PackageExtra.key == "odkn_origin_mode")
+        .filter(model.PackageExtra.value == ORIGIN_MODE_MIRRORED)
+        .filter(model.PackageExtra.state == "active")
+    )
+
+
+def create_warm_odkn_worker(queues: list[Any]) -> Any:
+    """Build a non-forking RQ SimpleWorker that cleans up CKAN SQLAlchemy sessions per job."""
+    import ckan.model as model
+    import rq  # type: ignore[import-not-found]
+
+    class _WarmODKNWorker(rq.SimpleWorker):  # type: ignore[misc]
+        def perform_job(self, job: Any, queue: Any) -> Any:
+            try:
+                model.Session.remove()
+                return super().perform_job(job, queue)
+            finally:
+                model.Session.remove()
+
+    return _WarmODKNWorker(queues, connection=queues[0].connection)
+
+
 @odkn_cli.command(name="doctor")
 @click.option(
     "--role",
-    type=click.Choice(["web", "worker"]),
+    type=click.Choice(["web", "worker", "ingest"]),
     default="web",
     show_default=True,
-    help="Container role (`web` expects zero private keys; `worker` verifies 0400 signing key).",
+    help="Container role (`web` / `ingest` expect zero private keys; `worker` verifies 0400 signing key).",
 )
 @click.option("--skip-pip-check", is_flag=True, default=False, help="Skip `pip check` subprocess.")
 def doctor_cmd(role: str, skip_pip_check: bool) -> None:
@@ -103,6 +130,30 @@ def doctor_cmd(role: str, skip_pip_check: bool) -> None:
         # Only fail if pip is installed and reports broken requirements
         if proc.returncode != 0 and "No module named pip" not in proc.stderr:
             errors.append(f"pip check failed: {(proc.stdout or proc.stderr).strip()}")
+
+    if role == "ingest":
+        try:
+            from ckanext.odkn.ingest.cli import run_ingest_doctor
+
+            ingest_report = run_ingest_doctor(
+                odkn_cfg=cfg,
+                plugins_list=plugins_list,
+                base_errors=errors,
+                sdk_info=sdk_info,
+            )
+        except Exception as exc:
+            ingest_report = {
+                "role": "ingest",
+                "status": "failed",
+                "odkn_sdk_version": sdk_info["odkn_sdk_version"],
+                "schema_version": sdk_info["schema_version"],
+                "configured_plugins": plugins_list,
+                "errors": [*errors, f"Ingest doctor unavailable: {exc}"],
+            }
+        click.echo(json.dumps(ingest_report, indent=2, sort_keys=True))
+        if ingest_report.get("errors"):
+            sys.exit(1)
+        return
 
     # Public keys check
     pub_keys = []
@@ -189,10 +240,12 @@ def materialize_cmd(materialize_all: bool, dataset_id: str) -> None:
     if dataset_id:
         target_ids = [dataset_id]
     else:
+        mirrored_subq = _mirrored_package_ids_subquery(model)
         rows = (
             model.Session.query(model.Package.id)
             .filter(model.Package.state == "active")
             .filter(model.Package.type == "dataset")
+            .filter(~model.Package.id.in_(mirrored_subq))
             .all()
         )
         target_ids = [str(r[0]) for r in rows]
@@ -213,11 +266,13 @@ def reconcile_static_cmd() -> None:
     cfg = load_odkn_config()
     counter = _make_cli_counter(model.meta.engine, cfg.storage_dir)
     store = SliceStore(cfg.storage_dir)
+    mirrored_subq = _mirrored_package_ids_subquery(model)
     rows = (
         model.Session.query(model.Package.id)
         .filter(model.Package.state == "active")
         .filter(model.Package.private.is_(False))
         .filter(model.Package.type == "dataset")
+        .filter(~model.Package.id.in_(mirrored_subq))
         .all()
     )
     expected_ids = [str(r[0]) for r in rows]
@@ -266,8 +321,6 @@ def gc_cmd(keep_generations: int) -> None:
 )
 def worker_cmd(burst: bool, extra_queues: tuple[str, ...]) -> None:
     """Run warm non-forking RQ SimpleWorker on `odkn_purge` (priority) and `odkn_signer`."""
-    import ckan.model as model
-    import rq  # type: ignore[import-not-found]
     from ckan.lib.jobs import get_queue
 
     try:
@@ -282,15 +335,7 @@ def worker_cmd(burst: bool, extra_queues: tuple[str, ...]) -> None:
         if eq.strip():
             queues.append(get_queue(eq.strip()))
 
-    class _WarmODKNWorker(rq.SimpleWorker):  # type: ignore[misc]
-        def perform_job(self, job: Any, queue: Any) -> Any:
-            try:
-                model.Session.remove()
-                return super().perform_job(job, queue)
-            finally:
-                model.Session.remove()
-
-    worker = _WarmODKNWorker(queues, connection=queues[0].connection)
+    worker = create_warm_odkn_worker(queues)
     worker.work(burst=burst)
 
 

@@ -124,6 +124,13 @@ def publish_static_clear_release(
                 stage_dir / ".well-known" / "odkn.json", manifest_file.read_bytes()
             )
 
+        os.chmod(stage_dir, 0o755)
+        for root_p, dirs, files in os.walk(stage_dir):
+            for d_name in dirs:
+                os.chmod(os.path.join(root_p, d_name), 0o755)
+            for f_name in files:
+                os.chmod(os.path.join(root_p, f_name), 0o644)
+
         final_dir = releases_root / str(generation)
         if final_dir.exists():
             shutil.rmtree(final_dir)
@@ -154,7 +161,7 @@ def purge_dataset_from_static(
     """Remove `dataset_id` from the static TLP:CLEAR mirror immediately if currently published."""
     static_root = Path(static_dir)
     published = _currently_published_clear_ids(static_root)
-    if dataset_id not in published and not (static_root / "current").exists():
+    if dataset_id not in published:
         return False
     remaining = [ds_id for ds_id in published if ds_id != dataset_id]
     publish_static_clear_release(

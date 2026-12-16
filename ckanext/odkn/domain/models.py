@@ -81,6 +81,7 @@ class CrossDatasetRef:
     engine: str | None = None
     job: str | None = None
     repository: str | None = None
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
