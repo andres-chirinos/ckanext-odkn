@@ -13,3 +13,17 @@ This directory provides a standalone Docker Compose reference stack for CKAN 2.1
 ```bash
 docker compose -f deploy/docker-compose.yml up --build -d
 ```
+
+## Opt-in `odkn_ingest` Profile (`--profile ingest`)
+
+To enable selective mirroring of external ODKN catalogs (such as `datos-bo`) with an isolated `odkn-ingest-worker` (zero access to `odkn_private_keys` or `ckan_storage` / `SliceStore`):
+
+```bash
+ODKN_EXTRA_PLUGINS=odkn_ingest docker compose -f deploy/docker-compose.yml --profile ingest up --build -d
+```
+
+Trigger periodic polling via host cron / Kubernetes CronJob or persistent loop:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec odkn-ingest-worker ckan -c /srv/app/ckan.ini odkn ingest tick
+```

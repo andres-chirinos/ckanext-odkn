@@ -27,6 +27,7 @@ dev = [
 
 [project.entry-points."ckan.plugins"]
 odkn = "ckanext.odkn.plugin:ODKNPlugin"
+odkn_ingest = "ckanext.odkn.ingest.plugin:ODKNIngestPlugin"
 
 [project.scripts]
 odkn-ckan-mirror = "ckanext.odkn.mirror.cli:main"
@@ -38,6 +39,8 @@ namespaces = true
 
 [tool.setuptools.package-data]
 "ckanext.odkn" = ["schemas/*.json", "templates/**/*.html", "py.typed"]
+"ckanext.odkn.ingest" = ["templates/**/*.html", "public/*.css"]
+"ckanext.odkn.migration" = ["odkn_ingest/alembic.ini", "odkn_ingest/script.py.mako"]
 
 [tool.ruff]
 target-version = "py311"
@@ -59,6 +62,10 @@ warn_unused_configs = true
 disallow_untyped_defs = true
 check_untyped_defs = true
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "ckanext.odkn.migration.*"
+disallow_untyped_defs = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
