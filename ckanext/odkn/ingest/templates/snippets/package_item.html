@@ -1,0 +1,21 @@
+{% ckan_extends %}
+
+{% block heading_meta %}
+  {{ super() }}
+  {% set odkn_badge = h.odkn_ingest_get_origin_badge(package) %}
+  {% if odkn_badge %}
+    {% set storage = h.odkn_ingest_storage_summary(package) %}
+    <span class="odkn-card-badges">
+      <span class="{{ odkn_badge.css_class }}">
+        <i class="fa {{ odkn_badge.icon }}" aria-hidden="true"></i>
+        {{ odkn_badge.label }}
+      </span>
+      {% if storage.local_copies > 0 %}
+        <span class="odkn-pill odkn-pill--local">
+          <i class="fa fa-hdd-o" aria-hidden="true"></i>
+          {% if storage.local_copies == 1 %}1 copia local{% else %}{{ storage.local_copies }} copias locales{% endif %}
+        </span>
+      {% endif %}
+    </span>
+  {% endif %}
+{% endblock %}

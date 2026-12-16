@@ -20,6 +20,11 @@ from ckanext.odkn.domain.contract import (
     sanitize_cross_dataset_refs,
 )
 from ckanext.odkn.domain.models import CrossDatasetRef
+from ckanext.odkn.domain.provenance import (
+    ORIGIN_MODE_MIRRORED,
+    fork_lineage_to_cross_ref,
+    is_tracked_mirrored_package,
+)
 from ckanext.odkn.domain.tlp import RuntimeTLPDecision, resolve_runtime_tlp
 from ckanext.odkn.logging_utils import get_logger, log_event
 from ckanext.odkn.sdk import (
@@ -28,7 +33,11 @@ from ckanext.odkn.sdk import (
     load_ed25519_private_key,
     sha256_bytes,
 )
-from ckanext.odkn.storage.filestore import SliceStore, read_uploaded_resource_bytes
+from ckanext.odkn.storage.filestore import (
+    SliceStore,
+    is_managed_upload_resource,
+    read_uploaded_resource_bytes,
+)
 from ckanext.odkn.storage.generation import (
     FileGenerationCounter,
     GenerationCounterPort,
@@ -59,6 +68,10 @@ def _resolve_generation_counter(cfg: ODKNConfig) -> GenerationCounterPort:
 
 def _extract_raw_cross_refs(pkg_dict: dict[str, Any]) -> list[CrossDatasetRef]:
     refs: list[CrossDatasetRef] = []
+    fork_ref = fork_lineage_to_cross_ref(pkg_dict)
+    if fork_ref is not None:
+        refs.append(fork_ref)
+
     extras_map: dict[str, str] = {}
     for item in pkg_dict.get("extras") or []:
         if isinstance(item, dict) and item.get("key") and not item.get("deleted"):
@@ -119,11 +132,18 @@ def _query_active_clear_ids() -> list[str]:
     try:
         import ckan.model as model
 
+        mirrored_subq = (
+            model.Session.query(model.PackageExtra.package_id)
+            .filter(model.PackageExtra.key == "odkn_origin_mode")
+            .filter(model.PackageExtra.value == ORIGIN_MODE_MIRRORED)
+            .filter(model.PackageExtra.state == "active")
+        )
         q = (
             model.Session.query(model.Package.id)
             .filter(model.Package.state == "active")
             .filter(model.Package.private.is_(False))
             .filter(model.Package.type == "dataset")
+            .filter(~model.Package.id.in_(mirrored_subq))
         )
         return sorted(str(r[0]) for r in q.all())
     except Exception:
@@ -143,6 +163,11 @@ def materialize_dataset_for_pkg(
     """Core synchronous slice materialization + static publish/purge reusable by RQ and CLI."""
     t0 = time.monotonic()
     rid = run_id or str(uuid.uuid4())
+    if is_tracked_mirrored_package(pkg_dict):
+        return {
+            "dataset_id": str(pkg_dict.get("id") or ""),
+            "outcome": "skipped_tracked_mirror",
+        }
     resolved_cfg = cfg or load_odkn_config()
     if not resolved_cfg.signing_key_path:
         raise RuntimeError("ckanext.odkn.signing_key_path is not configured")
@@ -206,6 +231,8 @@ def materialize_dataset_for_pkg(
         "odkn_site_url": resolved_cfg.site_url,
         "odkn_max_contract_bytes": resolved_cfg.max_contract_bytes,
         "odkn_snapshot_dcat_jsonld": resolved_cfg.snapshot_dcat_jsonld,
+        "odkn_managed_url_types": resolved_cfg.managed_url_types,
+        "odkn_allow_remote_uploader_fetch": resolved_cfg.allow_remote_uploader_fetch,
     }
     collected = adapter_reg.collect_for_dataset(pkg_dict, adapter_ctx, run_id=rid)
     merged_contract, contract_diags = merge_contract_claims(pkg_id, collected.claims)
@@ -230,9 +257,13 @@ def materialize_dataset_for_pkg(
         if not url_val:
             continue
         sha_val = str(res.get("sha256") or res.get("hash") or "").strip().lower()
-        if len(sha_val) != 64 and str(res.get("url_type") or "") == "upload":
+        is_managed = is_managed_upload_resource(res, resolved_cfg.managed_url_types)
+        if len(sha_val) != 64 and is_managed:
             raw_up = read_uploaded_resource_bytes(
-                res, max_bytes=min(resolved_cfg.max_contract_bytes * 16, 104_857_600)
+                res,
+                max_bytes=min(resolved_cfg.max_contract_bytes * 16, 104_857_600),
+                managed_url_types=resolved_cfg.managed_url_types,
+                allow_remote_uploader_fetch=resolved_cfg.allow_remote_uploader_fetch,
             )
             if raw_up is not None:
                 sha_val = sha256_bytes(raw_up)
@@ -245,7 +276,7 @@ def materialize_dataset_for_pkg(
             "sha256": sha_val if len(sha_val) == 64 else None,
         }
         distributions.append(dist_dict)
-        if str(res.get("url_type") or "") == "upload" and len(sha_val) == 64:
+        if is_managed and len(sha_val) == 64:
             uploaded_origins.append(dist_dict)
 
     raw_tags = [

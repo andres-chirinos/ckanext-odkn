@@ -29,6 +29,8 @@ class ODKNConfig:
     public_keys_json: str
     max_contract_bytes: int
     snapshot_dcat_jsonld: bool
+    managed_url_types: tuple[str, ...] = ("upload", "s3", "cloudstorage")
+    allow_remote_uploader_fetch: bool = True
 
 
 def _as_bool(val: Any, default: bool = True) -> bool:
@@ -37,6 +39,16 @@ def _as_bool(val: Any, default: bool = True) -> bool:
     if val is None:
         return default
     return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _parse_url_types(raw: Any) -> tuple[str, ...]:
+    if not raw:
+        return ("upload", "s3", "cloudstorage")
+    if isinstance(raw, (list, tuple, set)):
+        tokens = [str(x).strip().lower() for x in raw if str(x or "").strip()]
+    else:
+        tokens = [t.strip().lower() for t in str(raw).replace(",", " ").split() if t.strip()]
+    return tuple(dict.fromkeys(tokens)) or ("upload", "s3", "cloudstorage")
 
 
 def get_ckan_config_dict(override: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
@@ -84,6 +96,10 @@ def load_odkn_config(override: Mapping[str, Any] | None = None) -> ODKNConfig:
     public_keys_json = str(cfg.get("ckanext.odkn.public_keys_json") or "").strip()
     max_contract_bytes = int(cfg.get("ckanext.odkn.max_contract_bytes") or 4_194_304)
     snapshot_dcat_jsonld = _as_bool(cfg.get("ckanext.odkn.snapshot_dcat_jsonld"), default=True)
+    managed_url_types = _parse_url_types(cfg.get("ckanext.odkn.managed_url_types"))
+    allow_remote_uploader_fetch = _as_bool(
+        cfg.get("ckanext.odkn.allow_remote_uploader_fetch"), default=True
+    )
 
     return ODKNConfig(
         site_url=site_url,
@@ -99,6 +115,8 @@ def load_odkn_config(override: Mapping[str, Any] | None = None) -> ODKNConfig:
         public_keys_json=public_keys_json,
         max_contract_bytes=max_contract_bytes,
         snapshot_dcat_jsonld=snapshot_dcat_jsonld,
+        managed_url_types=managed_url_types,
+        allow_remote_uploader_fetch=allow_remote_uploader_fetch,
     )
 
 

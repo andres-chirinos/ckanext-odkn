@@ -5,10 +5,14 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from ckanext.odkn.domain.provenance import is_tracked_mirrored_package
+
 
 def odkn_dataset_alternate_link(pkg_dict: dict[str, Any] | None) -> Any:
     """Return safe `<link rel="alternate" type="text/markdown" ...>` markup for a dataset."""
     if not isinstance(pkg_dict, dict):
+        return ""
+    if is_tracked_mirrored_package(pkg_dict):
         return ""
     pkg_id = str(pkg_dict.get("id") or "").strip()
     if not pkg_id:

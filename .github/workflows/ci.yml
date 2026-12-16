@@ -32,12 +32,19 @@ jobs:
       - name: Run Mypy strict typecheck
         run: mypy ckanext/odkn
 
+      - name: Verify zero-CKAN import boundary in mirror and ingest domain
+        run: |
+          python -c "import ckanext.odkn.mirror.cli"
+          python -c "import ckanext.odkn.ingest.domain.rules"
+
       - name: Run unit test suite with >=85% branch coverage gate
         run: |
           pytest tests/unit \
             --cov=ckanext.odkn.domain \
             --cov=ckanext.odkn.storage \
             --cov=ckanext.odkn.mirror \
+            --cov=ckanext.odkn.ingest.domain \
+            --cov=ckanext.odkn.ingest.adapters \
             --cov-branch \
             --cov-fail-under=85 \
             -v

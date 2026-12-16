@@ -55,7 +55,8 @@ RUN printf '%s\n' \
 
 COPY deploy/ckan/docker-entrypoint.sh /srv/app/odkn-entrypoint.sh
 RUN chmod +x /srv/app/odkn-entrypoint.sh && \
-    chown -R ckan:ckan /srv/app /var/lib/ckan /run/odkn-secrets /etc/odkn-public
+    mkdir -p /var/lib/ckan/resources /tmp/ckan-ingest-storage/resources && \
+    chown -R ckan:ckan /srv/app /var/lib/ckan /tmp/ckan-ingest-storage /run/odkn-secrets /etc/odkn-public
 
 USER ckan
 WORKDIR /srv/app

@@ -81,6 +81,61 @@ def set_odkn_scalar_fields(
     pkg_dict["extras"] = extras_list
 
 
+PROVENANCE_FIELD_KEYS = (
+    "odkn_origin_mode",
+    "odkn_upstream_uri",
+    "odkn_fork_lineage",
+)
+
+
+def get_odkn_provenance_fields(pkg_dict: MappingLike) -> dict[str, str]:
+    """Read ODKN provenance fields from `extras` first, falling back to top-level keys."""
+    result: dict[str, str] = {}
+    extras_map: dict[str, str] = {}
+    raw_extras = pkg_dict.get("extras")
+    if isinstance(raw_extras, list):
+        for item in raw_extras:
+            if (
+                isinstance(item, dict)
+                and item.get("key") in PROVENANCE_FIELD_KEYS
+                and not item.get("deleted")
+            ):
+                extras_map[str(item["key"])] = str(item.get("value") or "")
+    elif isinstance(raw_extras, dict):
+        for k in PROVENANCE_FIELD_KEYS:
+            if k in raw_extras and raw_extras[k] is not None:
+                extras_map[k] = str(raw_extras[k])
+
+    for key in PROVENANCE_FIELD_KEYS:
+        if key in extras_map and extras_map[key] != "":
+            result[key] = extras_map[key]
+        else:
+            top_val = pkg_dict.get(key)
+            result[key] = str(top_val) if top_val is not None and str(top_val) != "" else ""
+    return result
+
+
+def set_odkn_provenance_fields(
+    pkg_dict: MutableMapping[str, Any],
+    updates: dict[str, str],
+) -> None:
+    """Persist ODKN provenance keys in `extras` so `ckanext-scheming` never strips undeclared keys."""
+    filtered = {k: str(v) for k, v in updates.items() if k in PROVENANCE_FIELD_KEYS}
+    if not filtered:
+        return
+    extras_list = list(pkg_dict.get("extras") or [])
+    by_key = {str(e.get("key")): e for e in extras_list if isinstance(e, dict) and "key" in e}
+    for k, v in filtered.items():
+        if k in by_key:
+            by_key[k]["value"] = v
+            by_key[k].pop("deleted", None)
+        else:
+            new_entry = {"key": k, "value": v}
+            extras_list.append(new_entry)
+            by_key[k] = new_entry
+    pkg_dict["extras"] = extras_list
+
+
 MappingLike = Any
 
 
@@ -99,6 +154,9 @@ class SchemingODKNAdapter:
     ) -> list[ContractClaim]:
         max_bytes = int(context.get("odkn_max_contract_bytes") or 4_194_304)
         resolver = context.get("odkn_uploader_path_resolver")
+        bytes_reader = context.get("odkn_uploader_bytes_reader")
+        managed_types = context.get("odkn_managed_url_types")
+        allow_remote = bool(context.get("odkn_allow_remote_uploader_fetch", True))
         claims: list[ContractClaim] = []
 
         for res in pkg_dict.get("resources") or []:
@@ -119,9 +177,15 @@ class SchemingODKNAdapter:
             if not (is_odcs or is_datapackage):
                 continue
 
-            raw_bytes = read_uploaded_resource_bytes(
-                res, max_bytes=max_bytes, uploader_path_resolver=resolver
-            )
+            read_kwargs: dict[str, Any] = {
+                "max_bytes": max_bytes,
+                "uploader_path_resolver": resolver,
+                "uploader_bytes_reader": bytes_reader,
+                "allow_remote_uploader_fetch": allow_remote,
+            }
+            if managed_types:
+                read_kwargs["managed_url_types"] = tuple(managed_types)
+            raw_bytes = read_uploaded_resource_bytes(res, **read_kwargs)
             if raw_bytes is None:
                 continue
 

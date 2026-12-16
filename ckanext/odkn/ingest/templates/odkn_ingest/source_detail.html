@@ -1,0 +1,160 @@
+{% extends "admin/base.html" %}
+
+{% block primary_content_inner %}
+<div class="module-content">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="page-heading">{{ source.title }} (<code>{{ source.slug }}</code>)</h2>
+    <a class="btn btn-secondary" href="{{ h.url_for('odkn_ingest_admin.index') }}">Volver</a>
+  </div>
+
+  <p class="text-muted">
+    Origen: <code>{{ source.base_url }}</code> |
+    Índice: <strong>{{ 'Cargado' if source.has_index_snapshot else 'Pendiente' }}</strong> |
+    Última sincronización: <strong>{{ source.last_synced_at or 'Nunca' }}</strong>
+  </p>
+
+  <div class="d-flex gap-2 mb-4">
+    <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_refresh', slug=source.slug) }}">
+      {{ h.csrf_input() }}
+      <button class="btn btn-outline-primary" type="submit">1. Refrescar índice</button>
+    </form>
+    <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_preview', slug=source.slug) }}">
+      {{ h.csrf_input() }}
+      <button class="btn btn-outline-info" type="submit" {% if not source.has_index_snapshot %}disabled{% endif %}>2. Previsualizar (dry-run)</button>
+    </form>
+    <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_sync', slug=source.slug) }}">
+      {{ h.csrf_input() }}
+      <button class="btn btn-success" type="submit">3. Sincronizar ahora</button>
+    </form>
+  </div>
+
+  <h3>Configuración de selección y confianza</h3>
+  <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_edit', slug=source.slug) }}" class="mb-4">
+    {{ h.csrf_input() }}
+    <div class="row mb-2">
+      <div class="col-md-6">
+        <label class="form-label">Título</label>
+        <input class="form-control" name="title" value="{{ source.title }}" required/>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label">Organización destino</label>
+        <input class="form-control" name="target_org_id" value="{{ source.target_org_id }}" required/>
+      </div>
+    </div>
+    <div class="row mb-2">
+      <div class="col-md-4">
+        <label class="form-label">Modo de confianza</label>
+        <select class="form-control" name="trust_mode">
+          <option value="dsse_verified" {% if source.trust_mode == 'dsse_verified' %}selected{% endif %}>dsse_verified</option>
+          <option value="https_manifest_pinned" {% if source.trust_mode == 'https_manifest_pinned' %}selected{% endif %}>https_manifest_pinned</option>
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Límite</label>
+        <input class="form-control" type="number" name="limit_count" min="1" max="500" value="{{ source.limit_count }}"/>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Frecuencia</label>
+        <select class="form-control" name="schedule_preset">
+          {% for preset in ['manual', 'hourly', 'daily', 'weekly', 'interval'] %}
+          <option value="{{ preset }}" {% if source.schedule_preset == preset %}selected{% endif %}>{{ preset }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="mb-2">
+      <label class="form-label">Claves públicas confiables (JSON)</label>
+      <textarea class="form-control" name="trusted_pubkeys_json" rows="3">{{ pubkeys_json_str }}</textarea>
+    </div>
+    <div class="mb-2">
+      <label class="form-label">Reglas de selección (JSON)</label>
+      <textarea class="form-control" name="selection_rules_json" rows="5">{{ rules_json_str }}</textarea>
+    </div>
+    <div class="form-check mb-3">
+      <input class="form-check-input" type="checkbox" id="enabled" name="enabled" {% if source.enabled %}checked{% endif %}/>
+      <label class="form-check-label" for="enabled">Fuente habilitada</label>
+    </div>
+    <button class="btn btn-primary" type="submit">Actualizar configuración</button>
+  </form>
+
+  <h3>Ítems sincronizados ({{ items|length }})</h3>
+  {% if items %}
+  <table class="table table-sm table-bordered mb-4">
+    <thead>
+      <tr>
+        <th>Nodo upstream</th>
+        <th>Paquete CKAN</th>
+        <th>Modo</th>
+        <th>Estado</th>
+        <th>TLP upstream / override</th>
+        <th>Confianza</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for it in items %}
+      <tr>
+        <td><code>{{ it.upstream_node_key }}</code></td>
+        <td><a href="/dataset/{{ it.ckan_package_name }}">{{ it.ckan_package_name }}</a></td>
+        <td><code>{{ it.sync_mode }}</code>{% if it.upstream_diverged %} <span class="badge bg-info text-dark">Upstream actualizado</span>{% endif %}</td>
+        <td><code>{{ it.sync_status }}</code></td>
+        <td><code>{{ it.upstream_tlp }}</code>{% if it.local_tlp_override %} -> <code>{{ it.local_tlp_override }}</code>{% endif %}</td>
+        <td><code>{{ it.upstream_trust_status }}</code></td>
+        <td>
+          {% if it.sync_mode == 'tracked' and it.sync_status != 'soft_deleted' %}
+          <form method="post" action="{{ h.url_for('odkn_ingest_admin.item_fork', item_id=it.id) }}" style="display:inline">
+            {{ h.csrf_input() }}
+            <button class="btn btn-sm btn-outline-secondary" type="submit">Bifurcar (Fork)</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="text-muted">Aún no hay ítems proyectados.</p>
+  {% endif %}
+
+  <h3>Historial de corridas</h3>
+  <table class="table table-sm table-striped">
+    <thead>
+      <tr>
+        <th>Run ID</th>
+        <th>Tipo</th>
+        <th>Estado</th>
+        <th>Disparador</th>
+        <th>Conteos</th>
+        <th>Acción</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td><code>{{ r.id[:8] }}</code></td>
+        <td><code>{{ r.run_kind }}</code></td>
+        <td><code>{{ r.status }}</code></td>
+        <td>{{ r.trigger }}</td>
+        <td><code>{{ r.counts_json }}</code></td>
+        <td>
+          {% if r.status == 'pending_prune_confirmation' %}
+          <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_approve_prune', slug=source.slug) }}">
+            {{ h.csrf_input() }}
+            <input type="hidden" name="run_id" value="{{ r.id }}"/>
+            <button class="btn btn-sm btn-warning" type="submit">Aprobar poda</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <hr/>
+  <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_delete', slug=source.slug) }}">
+    {{ h.csrf_input() }}
+    <input type="hidden" name="purge" value="true"/>
+    <button class="btn btn-danger btn-sm" type="submit">Eliminar catálogo (purga tracked; conserva forks)</button>
+  </form>
+</div>
+{% endblock %}

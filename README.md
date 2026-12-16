@@ -75,8 +75,50 @@ odkn-ckan-mirror sync \
 3. Point `odkn-worker`'s `ckanext.odkn.signing_key_path` to the new private key, restart `odkn-worker`, and run `ckan -c ckan.ini odkn materialize --all`.
 4. After downstream mirrors refresh `trust_providers.yaml` past the grace window, remove the retired key from `public_keys_json`.
 
+## Opt-in Selective Mirroring & Forking (`odkn_ingest`)
+
+`ckanext-odkn` ships an opt-in sibling plugin (`odkn_ingest`) for selectively mirroring external ODKN v0.3 `odkn catalog export` catalogs (such as [`https://www.andreschirinos.com/datos-bo`](https://www.andreschirinos.com/datos-bo)) into CKAN as read-only `tracked` datasets or independently editable & signable `forked` datasets with frozen `x-odkn.lineage[]`.
+
+### Activation & Canonical Plugin Order
+
+Add `odkn_ingest` **after** `odkn` (and `xloader` when enabled) and run its Alembic migration:
+
+```ini
+ckan.plugins = envvars image_view text_view datastore xloader dcat dcat_json_interface scheming_datasets odkn odkn_ingest
+```
+
+```bash
+ckan -c ckan.ini db upgrade -p odkn_ingest
+ckan -c ckan.ini odkn doctor --role ingest
+ckan -c ckan.ini odkn ingest worker
+```
+
+### Ingest CLI & Periodic Sync
+
+```bash
+ckan -c ckan.ini odkn ingest refresh-index datos-bo
+ckan -c ckan.ini odkn ingest preview datos-bo --limit 50
+ckan -c ckan.ini odkn ingest sync datos-bo
+ckan -c ckan.ini odkn ingest tick                   # cron / Kubernetes CronJob
+ckan -c ckan.ini odkn ingest tick --loop-seconds 60 # persistent scheduler loop
+ckan -c ckan.ini odkn ingest fork <package_id> --standard dbt/1.8 --engine duckdb
+ckan -c ckan.ini odkn ingest status
+ckan -c ckan.ini odkn ingest gc --keep-runs 50
+```
+
+Admin UI: `/ckan-admin/odkn-ingest/` (sysadmin only, CSRF-protected, `Cache-Control: private, no-store`).
+
+### Safe Rollback
+
+```bash
+ckan -c ckan.ini odkn ingest purge-catalog datos-bo --yes  # purges tracked; preserves forked packages & frozen odkn_fork_lineage
+# Remove `odkn_ingest` from ckan.plugins, then:
+ckan -c ckan.ini db downgrade -p odkn_ingest
+```
+
 ## Documentation
 
-- Architecture & Design Specification: [docs/designs/ckanext-odkn.md](docs/designs/ckanext-odkn.md)
+- Publisher Architecture & Design Specification: [docs/designs/ckanext-odkn.md](docs/designs/ckanext-odkn.md)
+- Selective Mirroring & Forking Design Specification: [docs/designs/odkn-ingest.md](docs/designs/odkn-ingest.md)
 - Authoring Third-Party Standard Plugins: [docs/IODKNStandard.md](docs/IODKNStandard.md)
 - Standalone Docker Compose Stack: [deploy/README.md](deploy/README.md)

@@ -30,6 +30,7 @@ from ckanext.odkn.storage.filestore import (
     atomic_symlink_swap,
     atomic_write_bytes,
     extract_safe_tar_gz,
+    is_managed_upload_resource,
 )
 from ckanext.odkn.storage.generation import FileGenerationCounter
 
@@ -254,7 +255,7 @@ def run_mirror_sync(
                     concept_id = f"datasets/{ds_id}"
                     c_fields = _extract_concept_contract_fields(stage_dir, concept_id)
                     for r in ds_item.get("resources") or []:
-                        if not isinstance(r, dict) or str(r.get("url_type") or "") != "upload":
+                        if not isinstance(r, dict) or not is_managed_upload_resource(r):
                             continue
                         raw_dl = str(r.get("download_url") or "").strip()
                         if not raw_dl:

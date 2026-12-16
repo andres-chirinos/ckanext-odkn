@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -9,10 +10,12 @@ import os
 import re
 import stat
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -59,6 +62,7 @@ ODKN_SCHEMA_VERSION: str = odkn.SCHEMA_VERSION
 __all__ = [
     "BundleFS",
     "ContractField",
+    "DSSEVerificationResult",
     "Finding",
     "MinTrustProfile",
     "NodeTrustConfig",
@@ -83,6 +87,7 @@ __all__ = [
     "sign_root_bundle",
     "tlp_rank",
     "validate_bundle_dir",
+    "verify_dsse_concept_envelopes",
     "write_localpubkey_trust_config",
 ]
 
@@ -90,6 +95,18 @@ _HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->|<!--|-->")
 _HIDDEN_UNICODE_RE = re.compile(
     r"[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f]"
 )
+_ED25519_KID_RE = re.compile(r"^ed25519:[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class DSSEVerificationResult:
+    """Outcome of single-concept DSSE envelope verification against pinned Ed25519 keys."""
+
+    verified: bool
+    kid: str | None
+    payload_sha256: str
+    error_code: str | None = None
+    reason: str | None = None
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -505,3 +522,226 @@ def profile_cached_csvs(
         json.dumps(heartbeat, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     return heartbeat
+
+
+def _parse_rfc3339_utc(raw: Any) -> dt.datetime | None:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    parsed = dt.datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.UTC)
+    return parsed.astimezone(dt.UTC)
+
+
+def _dsse_pae(payload_type: str, payload_bytes: bytes) -> bytes:
+    pt_bytes = payload_type.encode("utf-8")
+    return (
+        b"DSSEv1 "
+        + str(len(pt_bytes)).encode("ascii")
+        + b" "
+        + pt_bytes
+        + b" "
+        + str(len(payload_bytes)).encode("ascii")
+        + b" "
+        + payload_bytes
+    )
+
+
+def verify_dsse_concept_envelopes(
+    envelopes: Sequence[Mapping[str, Any]],
+    raw_bytes: bytes,
+    trusted_keys: Sequence[Mapping[str, Any]],
+    *,
+    now: dt.datetime | None = None,
+) -> DSSEVerificationResult:
+    """Verify concept DSSE envelopes against pinned `ed25519:<64-hex>` keys and raw concept bytes.
+
+    Fail-closed contract (`ODKN-E007`):
+    - Rejects empty `raw_bytes`, malformed envelopes, revoked/expired/untrusted keys,
+      invalid Ed25519 signatures, or any mismatch with `subject[].digest.sha256`.
+    """
+    actual_sha = sha256_bytes(raw_bytes) if raw_bytes else ""
+    if not raw_bytes:
+        return DSSEVerificationResult(
+            verified=False,
+            kid=None,
+            payload_sha256="",
+            error_code="ODKN-E007",
+            reason="Raw concept bytes are required for DSSE subject digest verification",
+        )
+    if not envelopes:
+        return DSSEVerificationResult(
+            verified=False,
+            kid=None,
+            payload_sha256=actual_sha,
+            error_code="ODKN-E007",
+            reason="No DSSE envelopes supplied",
+        )
+
+    ref_now = (now or dt.datetime.now(dt.UTC)).astimezone(dt.UTC)
+
+    # Index pinned Ed25519 keys with revocation and expiry metadata
+    pinned: dict[str, tuple[Ed25519PublicKey, dt.datetime | None, bool]] = {}
+    for entry in trusted_keys:
+        if not isinstance(entry, Mapping):
+            continue
+        kid = str(entry.get("kid") or "").strip().lower()
+        pub_pem = str(entry.get("public_key_pem") or "").strip()
+        if not kid and pub_pem:
+            try:
+                kid = ed25519_kid_from_public_pem(pub_pem)
+            except Exception:
+                continue
+        if not _ED25519_KID_RE.match(kid):
+            continue
+        if pub_pem:
+            try:
+                derived_kid = ed25519_kid_from_public_pem(pub_pem)
+            except Exception:
+                continue
+            if derived_kid != kid:
+                continue
+        try:
+            pub_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(kid[len("ed25519:") :]))
+        except ValueError:
+            continue
+        try:
+            not_after = _parse_rfc3339_utc(entry.get("not_after"))
+        except ValueError:
+            return DSSEVerificationResult(
+                verified=False,
+                kid=kid,
+                payload_sha256=actual_sha,
+                error_code="ODKN-E007",
+                reason=f"Malformed not_after timestamp on trusted key {kid}",
+            )
+        revoked = bool(entry.get("revoked", False))
+        pinned[kid] = (pub_key, not_after, revoked)
+
+    if not pinned:
+        return DSSEVerificationResult(
+            verified=False,
+            kid=None,
+            payload_sha256=actual_sha,
+            error_code="ODKN-E007",
+            reason="No valid pinned ed25519:<64-hex> trusted keys configured",
+        )
+
+    last_reason = "No valid DSSE signature matched a trusted key"
+    last_kid: str | None = None
+
+    for raw_entry in envelopes:
+        if not isinstance(raw_entry, Mapping):
+            last_reason = "Malformed DSSE envelope entry"
+            continue
+        inner_env = raw_entry.get("envelope")
+        env_obj: Mapping[str, Any] = inner_env if isinstance(inner_env, Mapping) else raw_entry
+        payload_type = str(env_obj.get("payloadType") or "").strip()
+        b64_payload = str(env_obj.get("payload") or "").strip()
+        sigs = env_obj.get("signatures")
+        if not payload_type or not b64_payload or not isinstance(sigs, list) or not sigs:
+            last_reason = "Incomplete DSSE envelope (missing payloadType, payload, or signatures)"
+            continue
+
+        try:
+            payload_bytes = base64.b64decode(b64_payload, validate=True)
+            stmt = json.loads(payload_bytes.decode("utf-8"))
+        except Exception as exc:
+            last_reason = f"Invalid DSSE payload encoding: {exc}"
+            continue
+
+        if not isinstance(stmt, Mapping):
+            last_reason = "DSSE payload is not a JSON object"
+            continue
+
+        # Enforce subject[].digest.sha256 == sha256(raw_bytes)
+        subjects = stmt.get("subject")
+        if not isinstance(subjects, list) or not subjects:
+            last_reason = "DSSE statement missing subject array"
+            continue
+        digest_matched = False
+        for subj in subjects:
+            if not isinstance(subj, Mapping):
+                continue
+            digest_map = subj.get("digest")
+            if isinstance(digest_map, Mapping):
+                declared = str(digest_map.get("sha256") or "").strip().lower()
+                if declared == actual_sha:
+                    digest_matched = True
+                    break
+        if not digest_matched:
+            last_reason = f"DSSE subject sha256 mismatch (expected {actual_sha})"
+            continue
+
+        # Check statement-level expiration if present
+        predicate = stmt.get("predicate")
+        if isinstance(predicate, Mapping) and predicate.get("expires_at"):
+            try:
+                stmt_exp = _parse_rfc3339_utc(predicate.get("expires_at"))
+            except ValueError:
+                last_reason = "Malformed DSSE predicate.expires_at timestamp"
+                continue
+            if stmt_exp is not None and stmt_exp <= ref_now:
+                last_reason = "DSSE attestation predicate has expired"
+                continue
+
+        pae = _dsse_pae(payload_type, payload_bytes)
+        for sig_obj in sigs:
+            if not isinstance(sig_obj, Mapping):
+                last_reason = "Invalid DSSE signature object"
+                continue
+            declared_kid = str(sig_obj.get("keyid") or "").strip().lower()
+            try:
+                sig_bytes = base64.b64decode(str(sig_obj.get("sig") or ""), validate=True)
+            except Exception as exc:
+                last_reason = f"Invalid DSSE signature base64: {exc}"
+                continue
+
+            candidate_kids = (
+                [declared_kid]
+                if declared_kid and declared_kid in pinned
+                else ([] if declared_kid else list(pinned.keys()))
+            )
+            if not candidate_kids:
+                last_kid = declared_kid or None
+                last_reason = f"Untrusted signing key {declared_kid!r}"
+                continue
+
+            for kid in candidate_kids:
+                pub_key, not_after, revoked = pinned[kid]
+                try:
+                    pub_key.verify(sig_bytes, pae)
+                except InvalidSignature:
+                    last_kid = kid
+                    last_reason = f"Invalid Ed25519 signature for key {kid}"
+                    continue
+
+                if revoked:
+                    last_kid = kid
+                    last_reason = f"Signing key {kid} is revoked"
+                    continue
+                if not_after is not None and not_after <= ref_now:
+                    last_kid = kid
+                    last_reason = f"Signing key {kid} expired at {not_after.isoformat()}"
+                    continue
+
+                return DSSEVerificationResult(
+                    verified=True,
+                    kid=kid,
+                    payload_sha256=actual_sha,
+                    error_code=None,
+                    reason=None,
+                )
+
+    return DSSEVerificationResult(
+        verified=False,
+        kid=last_kid,
+        payload_sha256=actual_sha,
+        error_code="ODKN-E007",
+        reason=last_reason,
+    )

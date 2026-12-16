@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ckanext.odkn.sdk import TLPLevel, parse_tlp
+from ckanext.odkn.sdk import TLPLevel, parse_tlp, tlp_rank
 
 
 class TLPPolicyError(ValueError):
@@ -61,6 +61,49 @@ def validate_tlp_for_write(is_private: bool, raw_odkn_tlp: str | None) -> TLPLev
             f"Private CKAN dataset (private=True) cannot downgrade to {level.value}; allowed: TLP:AMBER, TLP:AMBER+STRICT"
         )
     return level
+
+
+def assert_monotonic_tlp(upstream_tlp: str | TLPLevel, local_tlp: str | TLPLevel) -> TLPLevel:
+    """Ensure `local_tlp >= upstream_tlp` (never downgrade TLP on tracked or forked datasets)."""
+    up_raw = upstream_tlp.value if isinstance(upstream_tlp, TLPLevel) else str(upstream_tlp or "").strip()
+    loc_raw = local_tlp.value if isinstance(local_tlp, TLPLevel) else str(local_tlp or "").strip()
+
+    up_canon, _, up_ok = parse_tlp(up_raw)
+    if not up_ok:
+        raise TLPPolicyError(f"Invalid upstream FIRST TLP 2.0 label {up_raw!r}")
+    loc_canon, _, loc_ok = parse_tlp(loc_raw)
+    if not loc_ok:
+        raise TLPPolicyError(f"Invalid local FIRST TLP 2.0 label {loc_raw!r}")
+    if loc_canon == TLPLevel.RED.value:
+        raise TLPPolicyError("TLP:RED datasets cannot be stored or exported in CKAN ODKN")
+    if up_canon == TLPLevel.RED.value:
+        raise TLPPolicyError("TLP:RED upstream datasets are rejected fail-closed")
+
+    if tlp_rank(loc_canon) < tlp_rank(up_canon):
+        raise TLPPolicyError(
+            f"Cannot downgrade TLP from upstream floor {up_canon} to {loc_canon}"
+        )
+    return TLPLevel(loc_canon)
+
+
+def resolve_effective_mirrored_tlp(
+    upstream_tlp: str | TLPLevel,
+    local_override: str | TLPLevel | None = None,
+) -> tuple[TLPLevel, bool]:
+    """Compute effective `(TLPLevel, is_private)` for a mirrored dataset respecting monotonic floor."""
+    up_raw = upstream_tlp.value if isinstance(upstream_tlp, TLPLevel) else str(upstream_tlp or "").strip()
+    up_canon, _, up_ok = parse_tlp(up_raw)
+    if not up_ok or up_canon == TLPLevel.RED.value:
+        raise TLPPolicyError(f"Unsupported upstream TLP label {up_raw!r}")
+    up_level = TLPLevel(up_canon)
+
+    if local_override is None or (isinstance(local_override, str) and not local_override.strip()):
+        effective = up_level
+    else:
+        effective = assert_monotonic_tlp(up_level, local_override)
+
+    is_private = effective in _PRIVATE_ALLOWED
+    return effective, is_private
 
 
 def resolve_runtime_tlp(is_private: bool, raw_odkn_tlp: str | None) -> RuntimeTLPDecision:

@@ -25,13 +25,14 @@ ckan.site_id = default
 ckan.site_title = ${CKAN_SITE_TITLE}
 ckan.site_description = Portal CKAN 2.11 con soporte Open Data Knowledge Network (ODKN v0.3)
 ckan.storage_path = ${CKAN_STORAGE_PATH}
+ckan.max_resource_size = 50
 solr_url = ${CKAN_SOLR_URL}
 ckan.search.solr_commit = false
 ckan.redis.url = ${CKAN_REDIS_URL}
 ckan.cors.origin_allow_all = true
 
-# Canonical plugin load order: dcat before scheming_datasets; odkn after core providers
-ckan.plugins = image_view text_view datastore xloader dcat dcat_json_interface scheming_datasets odkn
+# Canonical plugin load order: dcat before scheming_datasets; odkn after core providers; optional odkn_ingest last
+ckan.plugins = image_view text_view datastore xloader dcat dcat_json_interface scheming_datasets odkn ${ODKN_EXTRA_PLUGINS}
 
 # Scheming & DCAT presets
 scheming.dataset_schemas = ckanext.odkn:schemas/odkn_dataset_example.json
@@ -54,6 +55,24 @@ ckanext.odkn.signing_key_path = ${ODKN_SIGNING_KEY_PATH}
 ckanext.odkn.public_keys_json = ${ODKN_PUBLIC_KEYS_JSON}
 ckanext.odkn.max_contract_bytes = 4194304
 ckanext.odkn.snapshot_dcat_jsonld = true
+
+# Opt-in ODKN Ingest settings (active when ODKN_EXTRA_PLUGINS includes odkn_ingest)
+ckanext.odkn.ingest.allow_insecure_http = ${ODKN_INGEST_ALLOW_INSECURE_HTTP}
+ckanext.odkn.ingest.max_sources = 25
+ckanext.odkn.ingest.max_items_per_source = 500
+ckanext.odkn.ingest.max_portal_items = 2000
+ckanext.odkn.ingest.min_poll_minutes = 5
+ckanext.odkn.ingest.http_connect_timeout_s = 10
+ckanext.odkn.ingest.http_read_timeout_s = 20
+ckanext.odkn.ingest.queue_wait_timeout_s = 300
+ckanext.odkn.ingest.job_timeout_s = 300
+ckanext.odkn.ingest.max_index_bytes = 16777216
+ckanext.odkn.ingest.max_pack_bytes = 4194304
+ckanext.odkn.ingest.max_zip_indexed_entries = 200
+ckanext.odkn.ingest.churn_threshold_default = 0.25
+ckanext.odkn.ingest.consecutive_transport_error_limit = 5
+ckanext.odkn.ingest.mirror_data_mode = auto
+ckanext.odkn.ingest.max_resource_bytes = 26214400
 
 ckan.locale_default = es
 ckan.locales_offered = es en

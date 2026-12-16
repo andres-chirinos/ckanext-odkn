@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from ckanext.odkn.domain.tlp import TLPPolicyError, validate_tlp_for_write
+from ckanext.odkn.domain.provenance import parse_fork_lineage
+from ckanext.odkn.domain.tlp import (
+    TLPPolicyError,
+    assert_monotonic_tlp,
+    validate_tlp_for_write,
+)
 
 
 def _raise_invalid(msg: str) -> Any:
@@ -22,22 +27,62 @@ def _coerce_bool(val: Any) -> bool:
     return str(val or "").strip().lower() in ("true", "1", "yes", "on")
 
 
+def _extract_package_upstream_tlp(context: dict[str, Any]) -> str | None:
+    pkg = context.get("package")
+    if pkg is None:
+        return None
+    raw_lineage: Any = None
+    try:
+        if isinstance(pkg, dict):
+            raw_lineage = pkg.get("odkn_fork_lineage")
+            if not raw_lineage and isinstance(pkg.get("extras"), list):
+                for item in pkg["extras"]:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("key") == "odkn_fork_lineage"
+                        and not item.get("deleted")
+                    ):
+                        raw_lineage = item.get("value")
+                        break
+        elif hasattr(pkg, "extras") and isinstance(pkg.extras, dict):
+            raw_lineage = pkg.extras.get("odkn_fork_lineage")
+    except Exception:
+        raw_lineage = None
+    if not raw_lineage:
+        return None
+    try:
+        parsed = parse_fork_lineage(raw_lineage)
+    except ValueError:
+        return None
+    return parsed.upstream_tlp if parsed is not None else None
+
+
 def odkn_tlp_validator(
     key: tuple[Any, ...],
     data: dict[tuple[Any, ...], Any],
     errors: dict[tuple[Any, ...], list[str]],
     context: dict[str, Any],
 ) -> None:
-    """Validate `odkn_tlp` symmetrically against the dataset's `private` flag."""
+    """Validate `odkn_tlp` symmetrically against `private` and any frozen forked `upstream_tlp` floor."""
     raw_val = data.get(key)
+    is_private = _coerce_bool(data.get(("private",), False))
+    upstream_tlp = _extract_package_upstream_tlp(context)
+
     if raw_val is None or str(raw_val).strip() == "":
-        is_priv = _coerce_bool(data.get(("private",), False))
-        data[key] = "TLP:AMBER" if is_priv else "TLP:CLEAR"
+        default_tlp = "TLP:AMBER" if is_private else "TLP:CLEAR"
+        if upstream_tlp:
+            try:
+                assert_monotonic_tlp(upstream_tlp, default_tlp)
+            except TLPPolicyError as exc:
+                errors.setdefault(key, []).append(str(exc))
+                return
+        data[key] = default_tlp
         return
 
-    is_private = _coerce_bool(data.get(("private",), False))
     try:
         level = validate_tlp_for_write(is_private, str(raw_val))
+        if upstream_tlp:
+            assert_monotonic_tlp(upstream_tlp, level)
         data[key] = level.value
     except TLPPolicyError as exc:
         errors.setdefault(key, []).append(str(exc))

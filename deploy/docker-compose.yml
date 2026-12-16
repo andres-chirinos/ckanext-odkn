@@ -53,11 +53,14 @@ services:
       ODKN_STATIC_CLEAR_DIR: /var/lib/ckan/odkn_static
       ODKN_SIGNING_KEY_PATH: ""
       ODKN_PUBLIC_KEYS_JSON: /etc/odkn-public/public_keys.json
+      ODKN_EXTRA_PLUGINS: ${ODKN_EXTRA_PLUGINS:-}
+      ODKN_INGEST_ALLOW_INSECURE_HTTP: ${ODKN_INGEST_ALLOW_INSECURE_HTTP:-false}
       XLOADER_API_TOKEN: ${XLOADER_API_TOKEN:-dev-xloader-token}
       BEAKER_SESSION_SECRET: ${BEAKER_SESSION_SECRET:-change-me-session-secret}
       APP_INSTANCE_UUID: ${APP_INSTANCE_UUID:-11111111-2222-3333-4444-555555555555}
     volumes:
       - ckan_storage:/var/lib/ckan
+      - ckan_resources:/var/lib/ckan/resources
       - odkn_public_keys:/etc/odkn-public:ro
       - ./ckan/ckan.ini.template:/srv/app/ckan.ini.template:ro
     depends_on:
@@ -89,13 +92,55 @@ services:
       ODKN_STATIC_CLEAR_DIR: /var/lib/ckan/odkn_static
       ODKN_SIGNING_KEY_PATH: /run/odkn-secrets/ed25519-priv.pem
       ODKN_PUBLIC_KEYS_JSON: /etc/odkn-public/public_keys.json
+      ODKN_EXTRA_PLUGINS: ${ODKN_EXTRA_PLUGINS:-}
+      ODKN_INGEST_ALLOW_INSECURE_HTTP: ${ODKN_INGEST_ALLOW_INSECURE_HTTP:-false}
       XLOADER_API_TOKEN: ${XLOADER_API_TOKEN:-dev-xloader-token}
       BEAKER_SESSION_SECRET: ${BEAKER_SESSION_SECRET:-change-me-session-secret}
       APP_INSTANCE_UUID: ${APP_INSTANCE_UUID:-11111111-2222-3333-4444-555555555555}
     volumes:
       - ckan_storage:/var/lib/ckan
+      - ckan_resources:/var/lib/ckan/resources:ro
       - odkn_private_keys:/run/odkn-secrets
       - odkn_public_keys:/etc/odkn-public
+      - ./ckan/ckan.ini.template:/srv/app/ckan.ini.template:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      solr:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  odkn-ingest-worker:
+    image: ckanext-odkn:2.11
+    profiles: ["ingest"]
+    build:
+      context: ..
+      dockerfile: deploy/ckan/Dockerfile
+    environment:
+      ODKN_ROLE: ingest
+      CKAN_SITE_URL: ${CKAN_SITE_URL:-https://localhost:8080}
+      CKAN_INTERNAL_URL: http://ckan:5000
+      CKAN_SITE_TITLE: "Portal CKAN ODKN"
+      CKAN_STORAGE_PATH: /tmp/ckan-ingest-storage
+      CKAN_SQLALCHEMY_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/ckan_default
+      CKAN_DATASTORE_WRITE_URL: postgresql://ckan_default:${POSTGRES_PASSWORD:-ckan_pass}@postgres/datastore
+      CKAN_DATASTORE_READ_URL: postgresql://datastore_ro:${DATASTORE_RO_PASSWORD:-datastore_ro_pass}@postgres/datastore
+      CKAN_SOLR_URL: http://solr:8983/solr/ckan
+      CKAN_REDIS_URL: redis://redis:6379/0
+      ODKN_BASE_URI: ${ODKN_BASE_URI:-https://localhost:8080/odkn/}
+      ODKN_STATIC_CLEAR_DIR: /tmp/ckan-ingest-storage/unused_static
+      ODKN_SIGNING_KEY_PATH: ""
+      ODKN_PUBLIC_KEYS_JSON: ""
+      ODKN_EXTRA_PLUGINS: ${ODKN_EXTRA_PLUGINS:-odkn_ingest}
+      ODKN_INGEST_ALLOW_INSECURE_HTTP: ${ODKN_INGEST_ALLOW_INSECURE_HTTP:-false}
+      XLOADER_API_TOKEN: ${XLOADER_API_TOKEN:-dev-xloader-token}
+      BEAKER_SESSION_SECRET: ${BEAKER_SESSION_SECRET:-change-me-session-secret}
+      APP_INSTANCE_UUID: ${APP_INSTANCE_UUID:-11111111-2222-3333-4444-555555555555}
+    volumes:
+      # Zero odkn_private_keys and zero ckan_storage / SliceStore mounts by security design;
+      # only the dedicated FileStore resources volume is shared for mirrored data downloads.
+      - ckan_resources:/tmp/ckan-ingest-storage/resources
       - ./ckan/ckan.ini.template:/srv/app/ckan.ini.template:ro
     depends_on:
       postgres:
@@ -125,11 +170,14 @@ services:
       ODKN_STATIC_CLEAR_DIR: /var/lib/ckan/odkn_static
       ODKN_SIGNING_KEY_PATH: ""
       ODKN_PUBLIC_KEYS_JSON: /etc/odkn-public/public_keys.json
+      ODKN_EXTRA_PLUGINS: ${ODKN_EXTRA_PLUGINS:-}
+      ODKN_INGEST_ALLOW_INSECURE_HTTP: ${ODKN_INGEST_ALLOW_INSECURE_HTTP:-false}
       XLOADER_API_TOKEN: ${XLOADER_API_TOKEN:-dev-xloader-token}
       BEAKER_SESSION_SECRET: ${BEAKER_SESSION_SECRET:-change-me-session-secret}
       APP_INSTANCE_UUID: ${APP_INSTANCE_UUID:-11111111-2222-3333-4444-555555555555}
     volumes:
       - ckan_storage:/var/lib/ckan
+      - ckan_resources:/var/lib/ckan/resources
       - odkn_public_keys:/etc/odkn-public:ro
       - ./ckan/ckan.ini.template:/srv/app/ckan.ini.template:ro
     depends_on:
@@ -154,5 +202,6 @@ volumes:
   pg_data:
   solr_data:
   ckan_storage:
+  ckan_resources:
   odkn_private_keys:
   odkn_public_keys:

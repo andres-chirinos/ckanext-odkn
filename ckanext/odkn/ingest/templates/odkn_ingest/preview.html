@@ -1,0 +1,57 @@
+{% extends "admin/base.html" %}
+
+{% block primary_content_inner %}
+<div class="module-content">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="page-heading">Previsualización (dry-run) — {{ source.title }}</h2>
+    <a class="btn btn-secondary" href="{{ h.url_for('odkn_ingest_admin.source_detail', slug=source.slug) }}">Volver</a>
+  </div>
+
+  <p>
+    Coincidentes: <strong>{{ preview.matched }}</strong> |
+    Seleccionados: <strong>{{ preview.selected }}</strong> |
+    Limitados por tope: <strong>{{ preview.capped }}</strong> |
+    Bajas estimadas: <strong>{{ preview.removed_count }}</strong>
+  </p>
+
+  {% if preview.notes %}
+  <div class="alert alert-info">
+    <ul class="mb-0">
+      {% for note in preview.notes %}
+      <li>{{ note }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <table class="table table-sm table-bordered">
+    <thead>
+      <tr>
+        <th>Nodo</th>
+        <th>Bundle</th>
+        <th>Título</th>
+        <th>TLP</th>
+        <th>Publicadores</th>
+        <th>Estado</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in preview['items'] %}
+      <tr>
+        <td><code>{{ item.node_key }}</code></td>
+        <td><code>{{ item.bundle_slug }}</code></td>
+        <td>{{ item.title }}</td>
+        <td><code>{{ item.tlp }}</code></td>
+        <td>{{ item.publishers|join(', ') }}</td>
+        <td>{{ 'Activo (retenido)' if item.already_active else 'Nuevo' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_sync', slug=source.slug) }}">
+    {{ h.csrf_input() }}
+    <button class="btn btn-success" type="submit">Confirmar y sincronizar</button>
+  </form>
+</div>
+{% endblock %}

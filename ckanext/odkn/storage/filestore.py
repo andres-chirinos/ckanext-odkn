@@ -131,51 +131,65 @@ def extract_safe_tar_gz(
     return extracted
 
 
-def read_uploaded_resource_bytes(
+DEFAULT_MANAGED_URL_TYPES: tuple[str, ...] = ("upload", "s3", "cloudstorage")
+
+
+def is_managed_upload_resource(
     resource_dict: Mapping[str, Any],
-    *,
-    max_bytes: int = 4_194_304,
-    uploader_path_resolver: Callable[[Mapping[str, Any]], str | Path | None] | None = None,
-) -> bytes | None:
-    """Read local CKAN FileStore bytes only when `url_type == 'upload'` using O_NOFOLLOW."""
-    if str(resource_dict.get("url_type") or "").strip().lower() != "upload":
-        return None
+    managed_url_types: tuple[str, ...] = DEFAULT_MANAGED_URL_TYPES,
+) -> bool:
+    """Return True when a CKAN resource is stored in a portal-managed uploader (FileStore, S3, CloudStorage)."""
+    url_type = str(resource_dict.get("url_type") or "").strip().lower()
+    if url_type and url_type in managed_url_types:
+        return True
+    storage_mode = str(resource_dict.get("odkn_storage_mode") or "").strip().lower()
+    return storage_mode == "local_copy"
 
-    resolved_path: str | Path | None = None
-    if uploader_path_resolver is not None:
-        resolved_path = uploader_path_resolver(resource_dict)
-    else:
-        try:
-            from ckan.lib import uploader as ckan_uploader
 
-            up = ckan_uploader.get_resource_uploader(dict(resource_dict))
-            res_id = str(resource_dict.get("id") or "")
-            if res_id:
-                resolved_path = up.get_path(res_id)
-        except Exception:
-            resolved_path = resource_dict.get("_local_upload_path")
+def _read_stream_bounded(stream: Any, *, max_bytes: int, label: str) -> bytes:
+    """Read a binary stream in 64 KiB chunks enforcing `max_bytes` without unbounded buffering."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            chunk = stream.read(min(65536, max_bytes - total + 1))
+            if not chunk:
+                break
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8")
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"Uploader resource {label} exceeds max_bytes={max_bytes}")
+            chunks.append(chunk)
+    finally:
+        close_fn = getattr(stream, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
+    return b"".join(chunks)
 
-    if not resolved_path:
-        return None
 
-    p = Path(resolved_path)
+def _read_local_path_nofollow(path: Path, *, max_bytes: int) -> bytes | None:
+    """Read a regular local FileStore file with O_NOFOLLOW enforcing `max_bytes`."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(p, flags)
+        fd = os.open(path, flags)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOENT):
             if exc.errno == errno.ELOOP:
-                raise PermissionError(f"Refusing symlinked FileStore upload: {p}") from exc
+                raise PermissionError(f"Refusing symlinked FileStore upload: {path}") from exc
             return None
         raise
 
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            raise PermissionError(f"FileStore upload {p} is not a regular file")
+            raise PermissionError(f"FileStore upload {path} is not a regular file")
         if st.st_size > max_bytes:
             raise ValueError(
-                f"FileStore upload {p} ({st.st_size} bytes) exceeds max_bytes={max_bytes}"
+                f"FileStore upload {path} ({st.st_size} bytes) exceeds max_bytes={max_bytes}"
             )
         chunks: list[bytes] = []
         remaining = max_bytes + 1
@@ -187,10 +201,150 @@ def read_uploaded_resource_bytes(
             remaining -= len(chunk)
         raw = b"".join(chunks)
         if len(raw) > max_bytes:
-            raise ValueError(f"FileStore upload {p} exceeds max_bytes={max_bytes}")
+            raise ValueError(f"FileStore upload {path} exceeds max_bytes={max_bytes}")
         return raw
     finally:
         os.close(fd)
+
+
+def _read_from_remote_uploader(
+    uploader: Any,
+    resource_dict: Mapping[str, Any],
+    *,
+    max_bytes: int,
+    timeout_s: float = 15.0,
+) -> bytes | None:
+    """Read bytes from a trusted remote CKAN `IUploader` (e.g. s3filestore, cloudstorage) bounded by `max_bytes`."""
+    res_id = str(resource_dict.get("id") or "").strip()
+    filename = str(resource_dict.get("url") or "").rsplit("/", 1)[-1].strip()
+
+    # 1. Direct stream/object accessors (boto3 S3 Object / custom IUploader)
+    for attr in ("get_s3_object", "get_object", "open", "get_stream"):
+        fn = getattr(uploader, attr, None)
+        if not callable(fn):
+            continue
+        try:
+            obj = fn(res_id) if attr in ("open", "get_stream") else fn()
+        except TypeError:
+            try:
+                obj = fn()
+            except Exception:
+                continue
+        except Exception:
+            continue
+        if obj is None:
+            continue
+        if isinstance(obj, (bytes, bytearray)):
+            raw = bytes(obj)
+            if len(raw) > max_bytes:
+                raise ValueError(f"Uploader resource {res_id} exceeds max_bytes={max_bytes}")
+            return raw
+        if isinstance(obj, Mapping) and "Body" in obj and hasattr(obj["Body"], "read"):
+            return _read_stream_bounded(obj["Body"], max_bytes=max_bytes, label=res_id)
+        if hasattr(obj, "read"):
+            return _read_stream_bounded(obj, max_bytes=max_bytes, label=res_id)
+
+    # 2. Signed / backend URL exposed exclusively by the configured CKAN IUploader
+    #    (e.g. ckanext-cloudstorage `get_url_from_filename`, ckanext-s3filestore `get_url`)
+    remote_url: str | None = None
+    get_url_fn = getattr(uploader, "get_url_from_filename", None)
+    if callable(get_url_fn) and res_id and filename:
+        try:
+            cand = get_url_fn(res_id, filename)
+            if isinstance(cand, str) and cand.startswith(("https://", "http://")):
+                remote_url = cand
+        except Exception:
+            remote_url = None
+    if not remote_url:
+        get_url = getattr(uploader, "get_url", None)
+        if callable(get_url) and res_id:
+            try:
+                cand = get_url(res_id)
+                if isinstance(cand, str) and cand.startswith(("https://", "http://")):
+                    remote_url = cand
+            except Exception:
+                remote_url = None
+
+    if not remote_url:
+        return None
+
+    import requests
+
+    try:
+        with requests.get(
+            remote_url,
+            stream=True,
+            timeout=(min(5.0, timeout_s), timeout_s),
+            allow_redirects=False,
+        ) as resp:
+            if resp.status_code != 200:
+                return None
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(
+                        f"Remote uploader resource {res_id} exceeds max_bytes={max_bytes}"
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except ValueError:
+        raise
+    except Exception:
+        return None
+
+
+def read_uploaded_resource_bytes(
+    resource_dict: Mapping[str, Any],
+    *,
+    max_bytes: int = 4_194_304,
+    uploader_path_resolver: Callable[[Mapping[str, Any]], str | Path | None] | None = None,
+    uploader_bytes_reader: Callable[[Mapping[str, Any], int], bytes | None] | None = None,
+    managed_url_types: tuple[str, ...] = DEFAULT_MANAGED_URL_TYPES,
+    allow_remote_uploader_fetch: bool = True,
+) -> bytes | None:
+    """Read portal-managed resource bytes from local FileStore (O_NOFOLLOW) or remote CKAN `IUploader` (S3/CloudStorage)."""
+    if not is_managed_upload_resource(resource_dict, managed_url_types):
+        return None
+
+    if uploader_bytes_reader is not None:
+        raw_override = uploader_bytes_reader(resource_dict, max_bytes)
+        if raw_override is not None and len(raw_override) > max_bytes:
+            raise ValueError(
+                f"Uploader resource ({len(raw_override)} bytes) exceeds max_bytes={max_bytes}"
+            )
+        return raw_override
+
+    resolved_path: str | Path | None = None
+    uploader_obj: Any = None
+    if uploader_path_resolver is not None:
+        resolved_path = uploader_path_resolver(resource_dict)
+    else:
+        try:
+            from ckan.lib import uploader as ckan_uploader
+
+            uploader_obj = ckan_uploader.get_resource_uploader(dict(resource_dict))
+            res_id = str(resource_dict.get("id") or "")
+            if res_id and hasattr(uploader_obj, "get_path"):
+                try:
+                    resolved_path = uploader_obj.get_path(res_id)
+                except Exception:
+                    resolved_path = None
+        except Exception:
+            resolved_path = resource_dict.get("_local_upload_path")
+
+    if resolved_path:
+        local_bytes = _read_local_path_nofollow(Path(resolved_path), max_bytes=max_bytes)
+        if local_bytes is not None:
+            return local_bytes
+
+    if uploader_obj is not None and allow_remote_uploader_fetch:
+        return _read_from_remote_uploader(uploader_obj, resource_dict, max_bytes=max_bytes)
+
+    return None
 
 
 class SliceStore:

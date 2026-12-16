@@ -1,0 +1,179 @@
+{% set ingest_item = h.odkn_ingest_get_item_for_package(pkg) %}
+{% if ingest_item %}
+{% set is_forked = ingest_item.sync_mode == 'forked' %}
+{% set storage = h.odkn_ingest_storage_summary(pkg) %}
+{% set source_label = ingest_item.source_title or ingest_item.source_slug or 'Catálogo origen (linaje conservado)' %}
+<section
+  class="odkn-origin-card{% if is_forked %} odkn-origin-card--forked{% endif %}{% if ingest_item.upstream_diverged %} odkn-origin-card--diverged{% endif %}"
+  aria-labelledby="odkn-origin-heading"
+>
+  <div class="odkn-origin-header">
+    <h2 id="odkn-origin-heading" class="odkn-origin-title">
+      {% if is_forked %}
+        <i class="fa fa-code-fork" aria-hidden="true"></i>
+        Versión propia (Fork)
+      {% else %}
+        <i class="fa fa-refresh" aria-hidden="true"></i>
+        Copia sincronizada
+      {% endif %}
+    </h2>
+    <div class="odkn-origin-badges">
+      {% if is_forked %}
+        <span class="odkn-pill odkn-pill--editable">
+          <i class="fa fa-pencil" aria-hidden="true"></i>
+          Editable
+        </span>
+      {% else %}
+        <span class="odkn-pill odkn-pill--readonly">
+          <i class="fa fa-lock" aria-hidden="true"></i>
+          Solo lectura
+        </span>
+      {% endif %}
+
+      {% if storage.local_copies > 0 %}
+        <span class="odkn-pill odkn-pill--local">
+          <i class="fa fa-hdd-o" aria-hidden="true"></i>
+          {% if storage.local_copies == 1 %}1 archivo local{% else %}{{ storage.local_copies }} archivos locales{% endif %}
+        </span>
+      {% endif %}
+      {% if storage.external_links > 0 %}
+        <span class="odkn-pill odkn-pill--external">
+          <i class="fa fa-external-link" aria-hidden="true"></i>
+          {% if storage.external_links == 1 %}1 enlace externo{% else %}{{ storage.external_links }} enlaces externos{% endif %}
+        </span>
+      {% endif %}
+
+      {% if ingest_item.upstream_trust_status == 'dsse_verified' %}
+        <span class="odkn-pill odkn-pill--verified">
+          <i class="fa fa-shield" aria-hidden="true"></i>
+          Firma digital verificada
+        </span>
+      {% else %}
+        <span class="odkn-pill odkn-pill--verified">
+          <i class="fa fa-check" aria-hidden="true"></i>
+          Verificado por HTTPS + SHA-256
+        </span>
+      {% endif %}
+    </div>
+  </div>
+
+  <p class="odkn-origin-summary">
+    {% if is_forked %}
+      Derivado de <strong>{{ source_label }}</strong>.
+      Esta copia es independiente: puedes editar sus metadatos, subir nuevas versiones de archivos y publicarla conservando su historial de origen.
+    {% else %}
+      Sincronizado automáticamente desde <strong>{{ source_label }}</strong>.
+      Los cambios nuevos del catálogo origen se actualizarán aquí automáticamente. Si deseas modificarlo o mantener tu propia versión, crea una bifurcación (Fork).
+    {% endif %}
+  </p>
+
+  {% if ingest_item.upstream_diverged %}
+    <div class="odkn-alert-diverged" role="status">
+      <i class="fa fa-info-circle" aria-hidden="true"></i>
+      Existe una versión más reciente en <strong>{{ source_label }}</strong>.
+      Al estar en modo <strong>Fork</strong>, tus cambios locales están protegidos y no se sobrescriben automáticamente.
+    </div>
+  {% endif %}
+
+  {% if not is_forked and h.odkn_ingest_can_fork() %}
+    <div class="odkn-origin-actions">
+      <details class="odkn-fork-disclosure">
+        <summary class="btn btn-sm btn-success">
+          <i class="fa fa-code-fork" aria-hidden="true"></i>
+          Crear copia propia (Fork)
+        </summary>
+        <div class="odkn-fork-panel">
+          <form method="post" action="{{ h.url_for('odkn_ingest_admin.item_fork', item_id=ingest_item.id) }}">
+            {{ h.csrf_input() }}
+            <p class="mb-2">
+              Al bifurcar este dataset dejará de sobrescribirse automáticamente y pasará a ser editable en este portal, preservando su linaje ODKN.
+            </p>
+            <div class="mb-2">
+              <label for="odkn-fork-engine" class="form-label mb-1">Herramienta o proceso (opcional)</label>
+              <input id="odkn-fork-engine" name="engine" type="text" class="form-control form-control-sm" placeholder="Ej. limpieza-manual, pipeline-etl">
+            </div>
+            <div class="mb-3">
+              <label for="odkn-fork-standard" class="form-label mb-1">Referencia o estándar (opcional)</label>
+              <input id="odkn-fork-standard" name="standard" type="text" class="form-control form-control-sm" placeholder="Ej. proceso-interno/1.0">
+            </div>
+            <button type="submit" class="btn btn-sm btn-success">Confirmar bifurcación</button>
+          </form>
+        </div>
+      </details>
+      {% if ingest_item.source_slug %}
+        <a href="{{ h.url_for('odkn_ingest_admin.source_detail', slug=ingest_item.source_slug) }}" class="btn btn-sm btn-outline-secondary">
+          Administrar fuente {{ ingest_item.source_slug }}
+        </a>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <details class="odkn-details">
+    <summary>Ver detalles técnicos, linaje y contenido indexado</summary>
+    <dl class="odkn-meta-list">
+      <dt>Catálogo origen</dt>
+      <dd>{{ source_label }}{% if ingest_item.source_base_url %} — <a href="{{ ingest_item.source_base_url }}" target="_blank" rel="noopener noreferrer">{{ ingest_item.source_base_url }}</a>{% endif %}</dd>
+
+      <dt>Identificador en origen</dt>
+      <dd><code>{{ ingest_item.upstream_node_key }}</code></dd>
+
+      <dt>URI canónica</dt>
+      <dd><code>{{ ingest_item.upstream_concept_uri }}</code></dd>
+
+      <dt>Clasificación (TLP)</dt>
+      <dd><code>{{ ingest_item.upstream_tlp }}</code></dd>
+
+      <dt>Huella SHA-256</dt>
+      <dd><code>{{ ingest_item.upstream_digest[:24] }}…</code></dd>
+
+      <dt>Última sincronización</dt>
+      <dd>{{ h.odkn_ingest_format_datetime(ingest_item.last_synced_at) }}</dd>
+
+      {% if is_forked and ingest_item.forked_at %}
+        <dt>Bifurcado el</dt>
+        <dd>{{ h.odkn_ingest_format_datetime(ingest_item.forked_at) }}{% if ingest_item.forked_by %} por <strong>{{ ingest_item.forked_by }}</strong>{% endif %}</dd>
+      {% endif %}
+    </dl>
+
+    {% set zip_entries = (ingest_item.zip_index or {}).get('entries', []) %}
+    {% if zip_entries %}
+      <table class="table table-sm table-bordered bg-white mb-2">
+        <caption class="caption-top">Contenido interno indexado por contrato ({{ zip_entries|length }} rutas)</caption>
+        <thead>
+          <tr>
+            <th scope="col">Ruta / patrón interno</th>
+            <th scope="col">Formato</th>
+            <th scope="col">Campos</th>
+            <th scope="col">Origen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in zip_entries %}
+            <tr>
+              <td><code>{{ entry.path }}</code></td>
+              <td>{{ entry.format }}</td>
+              <td>{{ entry.field_count }}{% if entry.fields_sample %} (<code>{{ entry.fields_sample|join(', ') }}</code>){% endif %}</td>
+              <td><code>{{ entry.source }}</code></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if (ingest_item.zip_index or {}).get('truncated_entries', 0) > 0 %}
+        <p class="text-muted mb-2"><small>Se omitieron {{ ingest_item.zip_index.truncated_entries }} rutas adicionales por el límite configurado.</small></p>
+      {% endif %}
+    {% endif %}
+
+    {% if ingest_item.referenced_concepts %}
+      <p class="mb-1"><strong>Conceptos ODKN auxiliares referenciados ({{ ingest_item.referenced_concepts|length }}):</strong></p>
+      <ul class="mb-0">
+        {% for ref in ingest_item.referenced_concepts %}
+          <li>
+            <code>{{ ref.okf_type }}</code> — <strong>{{ ref.title }}</strong>
+            (<code>{{ ref.predicate }}</code> → <code>{{ ref.node_key }}</code>)
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </details>
+</section>
+{% endif %}
