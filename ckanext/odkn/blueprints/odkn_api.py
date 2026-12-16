@@ -14,7 +14,7 @@ from ckanext.odkn.config import load_odkn_config, load_public_keys
 from ckanext.odkn.domain.tlp import resolve_runtime_tlp
 from ckanext.odkn.logging_utils import get_logger, log_event
 from ckanext.odkn.sdk import BundleFS, TLPLevel, generate_manifest, parse_tlp
-from ckanext.odkn.storage.filestore import SliceStore
+from ckanext.odkn.storage.filestore import SliceStore, is_managed_upload_resource
 
 log = get_logger("blueprints.odkn_api")
 
@@ -169,15 +169,17 @@ def create_odkn_blueprints() -> list[Any]:
 
         # Use CKAN package_search with include_private=True when authenticated so native Solr/RBAC filters apply
         is_authenticated = bool(ctx.get("user"))
+        fq_clauses: list[str] = ['-extras_odkn_origin_mode:"mirrored"']
+        if since_param:
+            safe_since = since_param.replace('"', "")
+            fq_clauses.append(f"metadata_modified:[{safe_since} TO *]")
         search_params: dict[str, Any] = {
             "rows": limit,
             "start": offset,
             "sort": "metadata_modified asc, id asc",
             "include_private": is_authenticated,
+            "fq": " AND ".join(fq_clauses),
         }
-        if since_param:
-            safe_since = since_param.replace('"', "")
-            search_params["fq"] = f'metadata_modified:[{safe_since} TO *]'
 
         search_res = tk.get_action("package_search")(dict(ctx), search_params)
         results = search_res.get("results") or []
@@ -204,7 +206,7 @@ def create_odkn_blueprints() -> list[Any]:
                 sha_val = str(r.get("sha256") or r.get("hash") or "").strip().lower()
                 raw_res_url = str(r.get("url") or "")
                 if (
-                    str(r.get("url_type") or "") == "upload"
+                    is_managed_upload_resource(r, cfg.managed_url_types)
                     and cfg.site_url
                     and raw_res_url.startswith(cfg.site_url)
                 ):
@@ -233,24 +235,50 @@ def create_odkn_blueprints() -> list[Any]:
         next_cursor = str(offset + limit) if (offset + limit) < total_count else None
         authorized_ids: list[str] | None = None
         if include_auth_ids:
-            all_ids_search = tk.get_action("package_search")(
-                dict(ctx),
-                {
-                    "rows": 1000,
-                    "start": 0,
-                    "fl": ["id", "private"],
-                    "include_private": is_authenticated,
-                },
-            )
-            auth_set: list[str] = []
-            for p_entry in all_ids_search.get("results") or []:
-                pid = str(p_entry.get("id") or "")
-                if not pid:
-                    continue
-                lat = store.read_latest(pid)
-                if lat is not None:
-                    auth_set.append(pid)
-            authorized_ids = sorted(set(auth_set))
+            materialized_ids: set[str] | None = None
+            try:
+                import ckan.model as model
+
+                mat_rows = (
+                    model.Session.query(model.PackageExtra.package_id)
+                    .filter(model.PackageExtra.key == "odkn_slice_sha256")
+                    .filter(model.PackageExtra.value != "")
+                    .filter(model.PackageExtra.state == "active")
+                    .all()
+                )
+                materialized_ids = {str(row[0]) for row in mat_rows if row[0]}
+            except Exception:
+                materialized_ids = None
+
+            auth_set: set[str] = set()
+            page_start = 0
+            page_size = 1000
+            while True:
+                page = tk.get_action("package_search")(
+                    dict(ctx),
+                    {
+                        "rows": page_size,
+                        "start": page_start,
+                        "fl": ["id"],
+                        "fq": '-extras_odkn_origin_mode:"mirrored"',
+                        "include_private": is_authenticated,
+                    },
+                )
+                page_results = page.get("results") or []
+                for p_entry in page_results:
+                    pid = str(p_entry.get("id") or "")
+                    if not pid:
+                        continue
+                    if materialized_ids is not None:
+                        if pid in materialized_ids:
+                            auth_set.add(pid)
+                    elif store.read_latest(pid) is not None:
+                        auth_set.add(pid)
+                page_start += len(page_results)
+                page_total = int(page.get("count") or 0)
+                if not page_results or page_start >= page_total:
+                    break
+            authorized_ids = sorted(auth_set)
 
         log_event(
             log,

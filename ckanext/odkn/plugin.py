@@ -11,6 +11,7 @@ import ckan.plugins.toolkit as tk
 from ckanext.odkn.adapters.scheming import get_odkn_scalar_fields
 from ckanext.odkn.blueprints.odkn_api import create_odkn_blueprints
 from ckanext.odkn.cli import get_commands
+from ckanext.odkn.domain.provenance import get_origin_mode, is_tracked_mirrored_package
 from ckanext.odkn.domain.tlp import resolve_runtime_tlp
 from ckanext.odkn.helpers import get_helpers
 from ckanext.odkn.jobs.signer_worker import enqueue_materialize, enqueue_purge
@@ -20,6 +21,42 @@ from ckanext.odkn.logic.validators import get_validators
 from ckanext.odkn.sdk import TLPLevel
 
 _DATASET_HTML_ROUTE_RE = re.compile(r"^/dataset/([^/?#]+)$")
+
+
+def _is_pkg_id_tracked_mirrored(pkg_id: str) -> bool:
+    if not pkg_id:
+        return False
+    try:
+        import ckan.model as model
+
+        pkg = model.Package.get(pkg_id)
+        if pkg is not None and hasattr(pkg, "extras") and isinstance(pkg.extras, dict):
+            return str(pkg.extras.get("odkn_origin_mode") or "").strip().lower() == "mirrored"
+    except Exception:
+        pass
+    return False
+
+
+def _resolve_resource_pkg_id(resource: dict[str, Any]) -> str:
+    pkg_id = str(resource.get("package_id") or "").strip()
+    if pkg_id:
+        return pkg_id
+    res_id = str(resource.get("id") or "").strip()
+    if not res_id:
+        return ""
+    try:
+        import ckan.model as model
+
+        res_obj = model.Resource.get(res_id)
+        if res_obj is not None and getattr(res_obj, "package_id", None):
+            return str(res_obj.package_id)
+    except Exception:
+        pass
+    try:
+        r = tk.get_action("resource_show")({"ignore_auth": True}, {"id": res_id})
+        return str(r.get("package_id") or "").strip()
+    except Exception:
+        return ""
 
 
 class ODKNPlugin(plugins.SingletonPlugin):
@@ -76,6 +113,12 @@ class ODKNPlugin(plugins.SingletonPlugin):
         declaration.declare_bool(key.ckanext.odkn.sync_inline_jobs, False).set_description(
             "Execute RQ jobs inline synchronously (strictly for integration test suites)."
         )
+        declaration.declare(key.ckanext.odkn.managed_url_types, "upload s3 cloudstorage").set_description(
+            "Space-separated resource url_type values treated as portal-managed uploads (FileStore, S3, CloudStorage)."
+        )
+        declaration.declare_bool(key.ckanext.odkn.allow_remote_uploader_fetch, True).set_description(
+            "Allow bounded streaming reads via remote CKAN IUploader backends (S3/CloudStorage) when no local path exists."
+        )
 
     # --- IBlueprint ---
     def get_blueprint(self) -> list[Any]:
@@ -107,7 +150,7 @@ class ODKNPlugin(plugins.SingletonPlugin):
         if hasattr(flask_app, "after_request") and not getattr(
             flask_app, "_odkn_link_hook_registered", False
         ):
-            from flask import request
+            from flask import g, request
 
             @flask_app.after_request
             def _inject_odkn_link_header(response: Any) -> Any:
@@ -116,29 +159,58 @@ class ODKNPlugin(plugins.SingletonPlugin):
                     if m:
                         slug_or_id = m.group(1)
                         if "." not in slug_or_id and slug_or_id not in ("new", "edit", "activity"):
-                            link_val = (
-                                f'</odkn/v1/datasets/{slug_or_id}/concept>; '
-                                'rel="alternate"; type="text/markdown"'
-                            )
-                            existing = response.headers.get("Link")
-                            response.headers["Link"] = (
-                                f"{existing}, {link_val}" if existing else link_val
-                            )
+                            view_target = getattr(g, "odkn_alternate_link_target", None)
+                            if view_target is not None:
+                                href = str(getattr(g, "odkn_alternate_link", "") or "").strip()
+                            else:
+                                href = f"/odkn/v1/datasets/{slug_or_id}/concept"
+                            if href:
+                                link_val = (
+                                    f'<{href}>; '
+                                    'rel="alternate"; type="text/markdown"'
+                                )
+                                existing = response.headers.get("Link")
+                                response.headers["Link"] = (
+                                    f"{existing}, {link_val}" if existing else link_val
+                                )
                 return response
 
             flask_app._odkn_link_hook_registered = True
         return app
 
     # --- IPackageController ---
+    def before_dataset_index(self, pkg_dict: dict[str, Any]) -> dict[str, Any]:
+        pkg_dict["extras_odkn_origin_mode"] = get_origin_mode(pkg_dict)
+        return pkg_dict
+
+    def before_dataset_view(self, pkg_dict: dict[str, Any]) -> dict[str, Any]:
+        try:
+            import flask
+
+            if flask.has_request_context():
+                pkg_id = str(pkg_dict.get("id") or pkg_dict.get("name") or "").strip()
+                flask.g.odkn_alternate_link_target = pkg_id
+                if is_tracked_mirrored_package(pkg_dict) or not pkg_id:
+                    flask.g.odkn_alternate_link = ""
+                else:
+                    flask.g.odkn_alternate_link = f"/odkn/v1/datasets/{pkg_id}/concept"
+        except Exception:
+            pass
+        return pkg_dict
+
     def after_dataset_create(self, context: dict[str, Any], pkg_dict: dict[str, Any]) -> None:
-        if context.get("_odkn_system_write"):
+        if context.get("_odkn_system_write") or context.get("_odkn_ingest_internal"):
+            return
+        if is_tracked_mirrored_package(pkg_dict):
             return
         pkg_id = str(pkg_dict.get("id") or "")
         if pkg_id:
             enqueue_materialize(pkg_id)
 
     def after_dataset_update(self, context: dict[str, Any], pkg_dict: dict[str, Any]) -> None:
-        if context.get("_odkn_system_write"):
+        if context.get("_odkn_system_write") or context.get("_odkn_ingest_internal"):
+            return
+        if is_tracked_mirrored_package(pkg_dict):
             return
         pkg_id = str(pkg_dict.get("id") or "")
         if not pkg_id:
@@ -155,19 +227,27 @@ class ODKNPlugin(plugins.SingletonPlugin):
         enqueue_materialize(pkg_id)
 
     def after_dataset_delete(self, context: dict[str, Any], pkg_dict: dict[str, Any]) -> None:
+        if context.get("_odkn_system_write") or context.get("_odkn_ingest_internal"):
+            return
+        if is_tracked_mirrored_package(pkg_dict):
+            return
         pkg_id = str(pkg_dict.get("id") or "")
         if pkg_id:
             enqueue_purge(pkg_id, reason="after_dataset_delete")
 
     # --- IResourceController ---
     def after_resource_create(self, context: dict[str, Any], resource: dict[str, Any]) -> None:
-        pkg_id = str(resource.get("package_id") or "")
-        if pkg_id:
+        if context.get("_odkn_system_write") or context.get("_odkn_ingest_internal"):
+            return
+        pkg_id = _resolve_resource_pkg_id(resource)
+        if pkg_id and not _is_pkg_id_tracked_mirrored(pkg_id):
             enqueue_materialize(pkg_id)
 
     def after_resource_update(self, context: dict[str, Any], resource: dict[str, Any]) -> None:
-        pkg_id = str(resource.get("package_id") or "")
-        if pkg_id:
+        if context.get("_odkn_system_write") or context.get("_odkn_ingest_internal"):
+            return
+        pkg_id = _resolve_resource_pkg_id(resource)
+        if pkg_id and not _is_pkg_id_tracked_mirrored(pkg_id):
             enqueue_materialize(pkg_id)
 
     def before_resource_delete(
@@ -176,23 +256,17 @@ class ODKNPlugin(plugins.SingletonPlugin):
         resource: dict[str, Any],
         resources: list[dict[str, Any]],
     ) -> None:
-        pkg_id = str(resource.get("package_id") or "")
-        if not pkg_id and resource.get("id"):
-            try:
-                r = tk.get_action("resource_show")(
-                    {"ignore_auth": True}, {"id": resource["id"]}
-                )
-                pkg_id = str(r.get("package_id") or "")
-            except Exception:
-                pkg_id = ""
+        pkg_id = _resolve_resource_pkg_id(resource)
         if pkg_id:
             context["_odkn_deleted_pkg_id"] = pkg_id
 
     def after_resource_delete(
         self, context: dict[str, Any], resources: list[dict[str, Any]]
     ) -> None:
+        if context.get("_odkn_system_write") or context.get("_odkn_ingest_internal"):
+            return
         pkg_id = str(context.get("_odkn_deleted_pkg_id") or "")
         if not pkg_id and resources:
-            pkg_id = str(resources[0].get("package_id") or "")
-        if pkg_id:
+            pkg_id = _resolve_resource_pkg_id(resources[0])
+        if pkg_id and not _is_pkg_id_tracked_mirrored(pkg_id):
             enqueue_materialize(pkg_id)

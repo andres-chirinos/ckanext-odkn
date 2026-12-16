@@ -58,6 +58,9 @@ class OpenAPIODKNAdapter:
         has_view, has_catalog = self._plugins_state(context)
         max_bytes = int(context.get("odkn_max_contract_bytes") or 4_194_304)
         resolver = context.get("odkn_uploader_path_resolver")
+        bytes_reader = context.get("odkn_uploader_bytes_reader")
+        managed_types = context.get("odkn_managed_url_types")
+        allow_remote = bool(context.get("odkn_allow_remote_uploader_fetch", True))
         site_url = str(context.get("odkn_site_url") or "https://portal.odkn.local").rstrip("/")
         links: list[MetadataLink] = []
 
@@ -69,9 +72,15 @@ class OpenAPIODKNAdapter:
                 if not res_id or not self._resource_has_openapi_view(res_id, context):
                     continue
                 spec_ver = "openapi/3.1.0"
-                raw = read_uploaded_resource_bytes(
-                    res, max_bytes=max_bytes, uploader_path_resolver=resolver
-                )
+                read_kwargs: dict[str, Any] = {
+                    "max_bytes": max_bytes,
+                    "uploader_path_resolver": resolver,
+                    "uploader_bytes_reader": bytes_reader,
+                    "allow_remote_uploader_fetch": allow_remote,
+                }
+                if managed_types:
+                    read_kwargs["managed_url_types"] = tuple(managed_types)
+                raw = read_uploaded_resource_bytes(res, **read_kwargs)
                 if raw is not None:
                     try:
                         std, _, parsed = parse_and_extract_contract(

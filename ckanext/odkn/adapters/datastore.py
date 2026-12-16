@@ -76,19 +76,23 @@ class DataStoreODKNAdapter:
         except Exception:
             return None
 
-    def _is_xloader_loaded(self) -> bool:
+    def _detect_loader_label(self) -> str:
         try:
             import ckan.plugins as p
 
-            return bool(p.plugin_loaded("xloader"))
+            if p.plugin_loaded("xloader"):
+                return "datastore+xloader"
+            if p.plugin_loaded("datapusher"):
+                return "datastore+datapusher"
+            return "datastore"
         except Exception:
-            return False
+            return "datastore"
 
     def odkn_extract_contract_claims(
         self, pkg_dict: dict[str, Any], context: dict[str, Any]
     ) -> list[ContractClaim]:
         claims: list[ContractClaim] = []
-        source_label = "datastore+xloader" if self._is_xloader_loaded() else "datastore"
+        source_label = self._detect_loader_label()
 
         for res in pkg_dict.get("resources") or []:
             if not isinstance(res, dict) or not res.get("datastore_active"):
@@ -99,17 +103,24 @@ class DataStoreODKNAdapter:
             info = self._fetch_datastore_info(res_id, context)
             if not info:
                 continue
-            raw_fields = info.get("fields") or []
+            raw_fields = info.get("fields")
+            if not isinstance(raw_fields, list):
+                schema_obj = info.get("schema")
+                raw_fields = schema_obj.get("fields") if isinstance(schema_obj, dict) else []
+            if not isinstance(raw_fields, list):
+                raw_fields = []
             extracted: list[ContractField] = []
             for f in raw_fields:
                 if not isinstance(f, dict):
                     continue
-                col_id = str(f.get("id") or "").strip()
+                col_id = str(f.get("id") or f.get("name") or "").strip()
                 if not col_id or col_id in _INTERNAL_DATASTORE_COLS:
                     continue
                 raw_f_info = f.get("info")
                 f_info: dict[str, Any] = raw_f_info if isinstance(raw_f_info, dict) else {}
-                notes = str(f_info.get("notes") or f_info.get("label") or "").strip()
+                notes = str(
+                    f_info.get("notes") or f_info.get("label") or f.get("description") or ""
+                ).strip()
                 type_override = str(f_info.get("type_override") or "").strip()
                 norm_type = map_postgres_type_to_tableschema(
                     str(f.get("type") or "text"), type_override
