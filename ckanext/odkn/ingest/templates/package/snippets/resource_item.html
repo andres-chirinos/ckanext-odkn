@@ -1,0 +1,32 @@
+{% ckan_extends %}
+
+{% block resource_item_description %}
+  {{ super() }}
+  {% set storage_mode = res.get('odkn_storage_mode', '') %}
+  {% set upstream_url = res.get('odkn_upstream_url', '') %}
+  {% set mirror_note = res.get('odkn_mirror_note', '') %}
+  {% if h.odkn_ingest_is_local_copy(res) %}
+    <div class="odkn-resource-meta">
+      <span class="odkn-pill odkn-pill--local">
+        <i class="fa fa-check-circle" aria-hidden="true"></i>
+        Copia local almacenada
+      </span>
+      {% if res.get('sha256') %}
+        <span>SHA-256: <code>{{ res.get('sha256')[:12] }}…</code></span>
+      {% endif %}
+      {% if upstream_url %}
+        <a href="{{ upstream_url }}" target="_blank" rel="noopener noreferrer">Ver fuente original</a>
+      {% endif %}
+    </div>
+  {% elif storage_mode == 'external_pointer' %}
+    <div class="odkn-resource-meta">
+      <span class="odkn-pill odkn-pill--external">
+        <i class="fa fa-external-link" aria-hidden="true"></i>
+        Enlace externo
+      </span>
+      {% if mirror_note %}
+        <span>{{ mirror_note }}</span>
+      {% endif %}
+    </div>
+  {% endif %}
+{% endblock %}

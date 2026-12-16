@@ -1,0 +1,6 @@
+{% ckan_extends %}
+
+{% block primary_content_inner %}
+  {% snippet 'odkn_ingest/snippets/provenance_panel.html', pkg=pkg %}
+  {{ super() }}
+{% endblock %}

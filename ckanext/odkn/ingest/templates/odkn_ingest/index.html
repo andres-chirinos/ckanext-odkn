@@ -1,0 +1,75 @@
+{% extends "admin/base.html" %}
+
+{% block primary_content_inner %}
+<div class="module-content">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="page-heading">ODKN Ingest — Catálogos Externos</h2>
+    <a class="btn btn-primary" href="{{ h.url_for('odkn_ingest_admin.source_new') }}">
+      + Nuevo catálogo ODKN
+    </a>
+  </div>
+
+  <p class="text-muted">
+    Último tick del planificador (Redis):
+    <strong>{{ last_tick_at or 'Sin registro todavía' }}</strong>
+  </p>
+
+  {% if sources %}
+  <table class="table table-striped table-bordered">
+    <thead>
+      <tr>
+        <th>Slug</th>
+        <th>Catálogo</th>
+        <th>Modo de confianza</th>
+        <th>Tracked / Forked</th>
+        <th>Confianza ítems</th>
+        <th>Programación</th>
+        <th>Última sincronización</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for src in sources %}
+      <tr>
+        <td><code>{{ src.slug }}</code></td>
+        <td>
+          <strong>{{ src.title }}</strong><br/>
+          <small class="text-muted">{{ src.base_url }}</small>
+          {% if src.counts.pending_prune > 0 %}
+            <span class="badge bg-warning text-dark">Poda pendiente ({{ src.counts.pending_prune }})</span>
+          {% endif %}
+        </td>
+        <td><code>{{ src.trust_mode }}</code></td>
+        <td>
+          {{ src.counts.tracked_active }} activos
+          {% if src.counts.tracked_stale > 0 %}
+            / <span class="text-warning">{{ src.counts.tracked_stale }} stale</span>
+          {% endif %}
+          / {{ src.counts.forked }} forks
+        </td>
+        <td>
+          {{ src.counts.dsse_verified }} DSSE / {{ src.counts.unsigned_https }} unsigned_https
+        </td>
+        <td>
+          <code>{{ src.schedule_preset }}</code>
+          {% if src.poll_interval_minutes %}
+            ({{ src.poll_interval_minutes }} min)
+          {% endif %}
+        </td>
+        <td>{{ src.last_synced_at or 'Nunca' }}</td>
+        <td>
+          <a class="btn btn-sm btn-outline-primary" href="{{ h.url_for('odkn_ingest_admin.source_detail', slug=src.slug) }}">
+            Administrar
+          </a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="alert alert-info">
+    No hay catálogos ODKN externos registrados. Haz clic en <strong>+ Nuevo catálogo ODKN</strong> para suscribir uno (p. ej. <code>https://www.andreschirinos.com/datos-bo</code>).
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

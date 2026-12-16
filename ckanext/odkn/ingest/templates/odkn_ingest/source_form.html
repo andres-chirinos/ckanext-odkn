@@ -1,0 +1,79 @@
+{% extends "admin/base.html" %}
+
+{% block primary_content_inner %}
+<div class="module-content">
+  <h2 class="page-heading">Registrar catálogo ODKN externo</h2>
+
+  {% if errors %}
+  <div class="alert alert-danger">
+    <strong>Errores de validación:</strong>
+    <ul>
+      {% for field, msgs in errors.items() %}
+      <li><code>{{ field }}</code>: {{ msgs|join(', ') if msgs is iterable and msgs is not string else msgs }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <form method="post" action="{{ h.url_for('odkn_ingest_admin.source_create') }}">
+    {{ h.csrf_input() }}
+    <div class="mb-3">
+      <label class="form-label" for="slug">Slug</label>
+      <input class="form-control" id="slug" name="slug" required value="{{ (source or {}).get('slug', '') }}" placeholder="datos-bo"/>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="title">Título</label>
+      <input class="form-control" id="title" name="title" required value="{{ (source or {}).get('title', '') }}" placeholder="Datos Bolivia (ODKN)"/>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="base_url">URL base del catálogo (HTTPS)</label>
+      <input class="form-control" id="base_url" name="base_url" required value="{{ (source or {}).get('base_url', '') }}" placeholder="https://www.andreschirinos.com/datos-bo"/>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="target_org_id">Organización destino en CKAN</label>
+      <select class="form-control" id="target_org_id" name="target_org_id" required>
+        {% for org in organizations %}
+        <option value="{{ org.id }}">{{ org.title or org.name }} ({{ org.name }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="trust_mode">Política de confianza</label>
+      <select class="form-control" id="trust_mode" name="trust_mode">
+        <option value="dsse_verified">dsse_verified (Exige firma DSSE Ed25519 por concepto)</option>
+        <option value="https_manifest_pinned">https_manifest_pinned (Permite conceptos sin firma con SHA-256 + saneamiento IPI)</option>
+      </select>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="trusted_pubkeys_json">Claves públicas confiables (JSON)</label>
+      <textarea class="form-control" id="trusted_pubkeys_json" name="trusted_pubkeys_json" rows="3">{{ (source or {}).get('trusted_pubkeys_json', '[]') }}</textarea>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="selection_rules_json">Reglas de selección declarativas (JSON)</label>
+      <textarea class="form-control" id="selection_rules_json" name="selection_rules_json" rows="6">{{ (source or {}).get('selection_rules_json', '{\n  "schema_version": 1,\n  "explicit_include_keys": [],\n  "explicit_exclude_keys": [],\n  "filters": {},\n  "sort_by": "node_key"\n}') }}</textarea>
+    </div>
+    <div class="row mb-3">
+      <div class="col-md-4">
+        <label class="form-label" for="limit_count">Límite máximo de datasets</label>
+        <input class="form-control" type="number" min="1" max="500" id="limit_count" name="limit_count" value="{{ (source or {}).get('limit_count', 50) }}"/>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="schedule_preset">Frecuencia</label>
+        <select class="form-control" id="schedule_preset" name="schedule_preset">
+          <option value="manual">manual</option>
+          <option value="hourly">hourly</option>
+          <option value="daily">daily</option>
+          <option value="weekly">weekly</option>
+          <option value="interval">interval (minutos &gt;= 5)</option>
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="poll_interval_minutes">Intervalo (min, opcional)</label>
+        <input class="form-control" type="number" min="5" id="poll_interval_minutes" name="poll_interval_minutes" value="{{ (source or {}).get('poll_interval_minutes', '') }}"/>
+      </div>
+    </div>
+    <button class="btn btn-primary" type="submit">Guardar catálogo</button>
+    <a class="btn btn-secondary" href="{{ h.url_for('odkn_ingest_admin.index') }}">Cancelar</a>
+  </form>
+</div>
+{% endblock %}
