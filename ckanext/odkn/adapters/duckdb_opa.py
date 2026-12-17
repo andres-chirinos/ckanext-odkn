@@ -203,8 +203,9 @@ class DuckDBOPAODKNAdapter:
 
         claims: list[ContractClaim] = []
         opa_desc = self._fetch_opa_descriptor(pkg_dict, context) or {}
-        opa_resources = (
-            opa_desc.get("resources") if isinstance(opa_desc.get("resources"), dict) else {}
+        raw_opa_resources = opa_desc.get("resources")
+        opa_resources: dict[str, Any] = (
+            raw_opa_resources if isinstance(raw_opa_resources, dict) else {}
         )
 
         for res in pkg_dict.get("resources") or []:
@@ -219,12 +220,15 @@ class DuckDBOPAODKNAdapter:
             if not isinstance(raw_fields, list) or not raw_fields:
                 continue
 
-            opa_res_meta = opa_resources.get(res_id) or {}
-            col_classes = (
+            opa_res_meta = opa_resources.get(res_id)
+            raw_col_classes = (
                 opa_res_meta.get("column_classifications")
                 if isinstance(opa_res_meta, dict)
-                else {}
-            ) or {}
+                else None
+            )
+            col_classes: dict[str, Any] = (
+                raw_col_classes if isinstance(raw_col_classes, dict) else {}
+            )
 
             extracted: list[ContractField] = []
             for f in raw_fields:
