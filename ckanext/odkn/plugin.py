@@ -119,6 +119,12 @@ class ODKNPlugin(plugins.SingletonPlugin):
         declaration.declare_bool(key.ckanext.odkn.allow_remote_uploader_fetch, True).set_description(
             "Allow bounded streaming reads via remote CKAN IUploader backends (S3/CloudStorage) when no local path exists."
         )
+        declaration.declare(key.ckanext.odkn.opa_url, "").set_description(
+            "Optional Open Policy Agent (OPA) base URL for reading declarative RLS/CLS policy descriptors."
+        )
+        declaration.declare(key.ckanext.odkn.opa_timeout_s, "5.0").set_description(
+            "HTTP timeout in seconds when querying OPA for ODKN policy descriptors."
+        )
 
     # --- IBlueprint ---
     def get_blueprint(self) -> list[Any]:

@@ -43,7 +43,14 @@ def _check_plugin_order(plugins_list: list[str]) -> list[str]:
                 "Invalid ckan.plugins order: 'dcat' must appear before 'scheming_datasets'"
             )
     odkn_idx = plugins_list.index("odkn")
-    for core_dep in ("datastore", "xloader", "datapusher", "dcat", "scheming_datasets"):
+    for core_dep in (
+        "datastore",
+        "duckdb_datastore",
+        "xloader",
+        "datapusher",
+        "dcat",
+        "scheming_datasets",
+    ):
         if core_dep in plugins_list and plugins_list.index(core_dep) > odkn_idx:
             issues.append(
                 f"Invalid ckan.plugins order: '{core_dep}' should appear before 'odkn' so @chained_action hooks wrap cleanly"

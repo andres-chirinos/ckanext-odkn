@@ -10,6 +10,7 @@ from typing import Any
 
 from ckanext.odkn.adapters.datastore import DataStoreODKNAdapter
 from ckanext.odkn.adapters.dcat import DCATODKNAdapter
+from ckanext.odkn.adapters.duckdb_opa import DuckDBOPAODKNAdapter
 from ckanext.odkn.adapters.openapi import OpenAPIODKNAdapter
 from ckanext.odkn.adapters.scheming import SchemingODKNAdapter
 from ckanext.odkn.adapters.validation import ValidationODKNAdapter
@@ -52,6 +53,7 @@ class StandardAdapterRegistry:
             SchemingODKNAdapter(),
             DCATODKNAdapter(),
             DataStoreODKNAdapter(),
+            DuckDBOPAODKNAdapter(),
             ValidationODKNAdapter(),
             OpenAPIODKNAdapter(),
         ]
